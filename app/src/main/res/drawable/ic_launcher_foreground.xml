@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Launcher icon, front layer: a shop front that is still there. A striped awning over a
+     white front, with a check mark where the door would be. Everything lies inside the
+     circle of radius 33 around (54, 54) that every launcher mask keeps. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- The front of the shop. -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M32,44H76V74.5A3.5,3.5 0 0 1 72.5,78H35.5A3.5,3.5 0 0 1 32,74.5Z" />
+    <!-- The shade of the awning on it. -->
+    <path
+        android:fillColor="#003D36"
+        android:fillAlpha="0.3"
+        android:pathData="M32,45V51.9A7,7 0 0 0 38.4,49.69A7,7 0 0 0 48.8,49.69A7,7 0 0 0 59.2,49.69A7,7 0 0 0 69.6,49.69A7,7 0 0 0 76,51.9V45Z" />
+    <!-- The check mark. -->
+    <path
+        android:fillColor="#00695C"
+        android:pathData="M45.44,62.56L50.5,67.61L63.06,55.06A2.75,2.75 0 0 1 66.94,58.94L52.44,73.44A2.75,2.75 0 0 1 48.56,73.44L41.56,66.44A2.75,2.75 0 0 1 45.44,62.56Z" />
+    <!-- The awning: five stripes, white and the light green of a checked marker on the map. -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M33.07,32.32Q34,30 36.5,30L42,30L38.4,45A5.2,5.2 0 0 1 28,45Z" />
+    <path
+        android:fillColor="#B2FF59"
+        android:pathData="M42,30L50,30L48.8,45A5.2,5.2 0 0 1 38.4,45Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M50,30L58,30L59.2,45A5.2,5.2 0 0 1 48.8,45Z" />
+    <path
+        android:fillColor="#B2FF59"
+        android:pathData="M58,30L66,30L69.6,45A5.2,5.2 0 0 1 59.2,45Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M66,30L71.5,30Q74,30 74.93,32.32L80,45A5.2,5.2 0 0 1 69.6,45Z" />
+</vector>
