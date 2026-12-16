@@ -144,6 +144,7 @@ File by file:
 | `core/osm/AutoDownload.kt` | When the data of a place is fetched without the user asking ([Download](#download)) |
 | `core/osm/UploadReminder.kt` | When uploading the pending edits is suggested ([Suggesting the upload](#suggesting-the-upload)) |
 | `core/hours/OpeningHours.kt` | [Opening hours](#opening-hours) model, parser, formatter |
+| `core/hours/DayNames.kt` | Day names of a sign turned into `Mo`…`Su` ([From a photo](#from-a-photo)) |
 | `core/cuisine/Cuisine.kt` | [Cuisine](#cuisine): value lists, labels, suggestions, search, reading and writing the tag |
 | `core/links/Links.kt` | [Links and QR codes](#links-and-qr-codes): what a code holds, which address of a redirect chain is kept, social-network profiles, website or menu, which key |
 | `core/links/TrackingParams.kt` | The query parameters that are cut off a link |
@@ -294,19 +295,25 @@ checked, grey = closed, with a yellow ring when nobody has edited the POI for ye
 [Map](#map).
 
 **The quick menu.** Tapping a marker opens it; tapping another marker moves it there. Putting a
-Moving the map opens it for the POI nearest to its centre (below). It says which POI it is and offers two things:
+Moving the map opens it for the POI nearest to its centre (below). It says which POI it is, offers "Still here", and is itself the way to the editor:
 
 | | |
 |---|---|
 | First line | Number and name (20 sp, semi-bold, line height 25 sp, up to two lines, then cut with "…"; struck through if the POI is closed). It is the line one reads while walking, hence larger than the rest (16 sp). A POI without a name shows its type here instead. The number is the one on the marker. The type ("Restaurant", 16 sp, right-aligned, at most 150 dp wide and two lines) stands at the right end of this line, on the baseline of the name; it is left out when the name already is the type. After it, a small pencil if the POI has changes that are not uploaded yet. Type and pencil are red if its last upload failed. No distance is shown |
 | Second line | The opening hours with `:00` removed to save space ("Mo-Sa 10-19:30"), or "no opening hours" in red, or "closed" for a closed POI |
 | **"Still here"** | Sets the [check date](#check-dates) to today. The button then says "Checked" with a green mark, and another tap takes the check back. For a closed POI it says "Still closed": what is confirmed is the state on the map. Green and disabled when there is nothing to add: the POI was checked lately, or the user added it |
-| **"Edit details"** | With a pencil, outlined. Opens the [editor](#poi-editor). The menu is still there when the editor closes |
+| The card itself | **A tap anywhere on it** outside its buttons, or **swiping it up**, opens the [editor](#poi-editor). The menu is still there when the editor closes. A small handle at its top centre (32 × 4 dp, rounded, `onSurfaceVariant` at 40 %) hints at the swipe. Screen readers announce the tap as "Edit details" |
 
-- The **two buttons have the same size**: they share the width evenly, 8 dp apart, and are at
-  least 48 dp high. They stand below the text. From 560 dp of width inside the menu on (a phone
-  held sideways) they stand to the right of the text, 340 dp wide together, because height is
-  short then and "+" above the menu would slide over "my location".
+- **Swiping up**: the card follows the finger upwards, by at most 40 dp (`SwipeUpDistance`), and
+  springs back when the finger lifts; the editor opens if the finger went up at least those 40 dp.
+  A shorter drag, or one downwards, does nothing, and neither moves the map underneath. A swipe
+  may start on a button: once the finger has moved beyond the touch slop it is a swipe, and the
+  button is not pressed. A movement within the touch slop is a tap.
+- **The buttons** – "Still here" and, when turned on, the AI button – are at least 48 dp high, 8 dp
+  apart; "Still here" takes the width the AI button leaves. They stand below the text. From 600 dp
+  of width inside the menu on (a phone held sideways) they stand to the right of the text, 280 dp
+  wide together, because height is short then and "+" above the menu would slide over "my
+  location".
 - It **opens by itself for the POI nearest to the centre of the map**: the user drags or zooms the
   map, lets it come to rest, and the menu shows the POI closest to the cross among those with a
   marker on the visible part of the map (`MapCallbacks.onUserMoved` passes that area). Usually
@@ -332,12 +339,12 @@ Moving the map opens it for the POI nearest to its centre (below). It says which
   others are nearer by now; it then comes last, as number 13 (`keep` in `Repository.nearest`).
   In a dense street a few steps are enough for that, and the menu must not vanish from under the
   finger.
-- Both buttons are **disabled while an upload runs**: a change made in that moment could be lost.
-  A download does not disable them, whatever it brings is put under the change
+- Its buttons, the tap and the swipe are **disabled while an upload runs**: a change made in that
+  moment could be lost. A download does not disable them, whatever it brings is put under the change
   ([When somebody else changes the same POI](#when-somebody-else-changes-the-same-poi)).
 - When the POI has an **open conflict**, a line in red under the opening hours says "Someone else
-  changed this too. Tap to choose."; a tap opens [the question](#the-question). "Edit details" asks it
-  first, too, and then opens the editor.
+  changed this too. Tap to choose."; a tap opens [the question](#the-question). Opening the editor
+  (tap on the card elsewhere, or swipe) asks it first, too, and then opens the editor.
 - It has a **yellow border** (3 dp, `#FFD600`, following its rounded corners) when nobody has
   edited the POI for five years or more, like the ring of its marker: see
   [Long untouched POIs](#long-untouched-pois). For screen readers the menu carries the sentence
@@ -388,7 +395,8 @@ newer message replaces one still showing.
 
 Opened from the quick menu of a marker, and for a POI that is being added. Top bar: back arrow, the
 POI's type ("Fast food") and, on the
-right, an icon that starts a QR scan (see [Links and QR codes](#links-and-qr-codes)). Then:
+right, an icon that starts a QR scan (see [Links and QR codes](#links-and-qr-codes)), with the AI
+sparkle icon before it (see [AI icon in the editor](#ai-icon-in-the-editor)). Then:
 
 - Only for a [long untouched POI](#long-untouched-pois): a pale yellow box (`#FFF3C4`, text
   `#4A3B00` – the colours of the "downloaded more than 3 days ago" line) with "Not edited for 7
@@ -422,6 +430,9 @@ right, an icon that starts a QR scan (see [Links and QR codes](#links-and-qr-cod
   value or delete the tag; "Add tag" adds one. This is the escape hatch for everything the form
   above has no control for. A removed `check_date` comes back with today's date on saving.
 - A link "node 123, version 6 on openstreetmap.org" that opens the object's page in the browser.
+  Next to it, a share icon opens the system share sheet with that URL as plain text (and the
+  POI's name as subject when it has one). Left at the very bottom on purpose: it is a
+  nice-to-have, not part of the survey. Like the link, it is absent for a new POI.
 - If the last upload of this POI failed, the reason in red.
 
 One button is fixed at the bottom. Its label says what it will do: **"Still there ✓"** when
@@ -437,6 +448,20 @@ in [Adding](#adding).
 
 Values typed by the user are trimmed, empty ones are dropped, and keys and values are cut to
 255 characters, the API's limit (`TagDiff.clean`).
+
+#### AI icon in the editor
+
+In the top bar, before the QR icon, for every POI (stored or being added) when "Show the AI button
+on a POI" is on. The icon (sparkle, "Read a sign with AI" for screen readers) runs the same AI sign
+& menu scanner as the AI button of the quick menu – setup dialog on first use, camera, "Extracting
+details", review – but for the form of the editor. The review differs in two points: its button is
+**"Fill in"** instead of "Save to POI", and it has no "Open in editor" (the editor is open already).
+"Fill in" writes the values that are ticked into the form (`EditorSession.applyExtracted`, which
+uses `PoiTagApplier` like the quick-menu scan: the name, the website or social link, `phone` –
+`contact:phone` if only that one is there – and `opening_hours`) on top of any edits already made
+there, and stores nothing: the user still checks the form and taps the bottom button. "Cancel", or
+an error, leaves the form as it was. In the code, a scan whose `AiScanUiState.poiKey` is `null` is
+one for the editor (`MainViewModel.startAiScanInEditor`).
 
 ### Upload dialog
 
@@ -491,9 +516,12 @@ scanner" (the chosen method, a switch "Show the AI button on a POI", and "AI set
 the credits required by the data and software licences (OpenStreetMap, Esri, the
 name-suggestion-index, country-coder, MapLibre Native, ZXing).
 
-The AI button of the POI menu (next to "Edit details") is hidden by default. The switch turns it
-on; the choice is stored with the other AI settings (`AiPrefs.showButton`, key `show_button` in
-the `ai` SharedPreferences file, default `false`) and takes effect at once.
+The AI button of the POI menu (next to "Still here") is shown by default. The switch turns it
+off; the choice is stored with the other AI settings (`AiPrefs.showButton`, key `show_button` in
+the `ai` SharedPreferences file, default `true`) and takes effect at once. Every change to the AI
+settings writes the switch's value, so an install where the user saved an AI method while the
+default was still `false` keeps the button hidden until the switch is turned on. The same switch shows
+the [AI icon in the editor](#ai-icon-in-the-editor).
 
 ## App icon
 
@@ -1094,6 +1122,28 @@ data is needed. Values the object already has are left out, and the first 12 of 
 shown (`QUICK_PICK_COUNT`), for a restaurant the first 14 (`RESTAURANT_QUICK_PICK_COUNT`). The
 lists are longer than that so that the row stays full when some are already selected.
 
+### From the name
+
+When a **new** POI (`isNew`: not on the server yet) of a kind that has the Cuisine section gets
+a name, the name may set `cuisine` (`Cuisine.fromName`, called from `EditorSession.followName`):
+
+| Word in the name | `cuisine` |
+|---|---|
+| crêperie, crêperies | `crepe` |
+| bistro, bistros, bistrot, bistrots | `french` |
+
+- The name is split into words at anything that is not a letter or digit, and each word is
+  compared after simplifying it as for name suggestions (no accents, lower case): "CREPERIE",
+  "Crêperie-Grill" and "Le Bistrot d'Antoine" match; "Bistronomie" does not. Several matches
+  give several values, in the order of the words.
+- It runs whenever the name changes: typing, a picked or confirmed brand, values read by the AI
+  scanner, removing the `name` tag, and when the editor opens.
+- The app only touches a `cuisine` that is empty or that it set itself this way; it follows the
+  name, so "Le Bistrot" → `french`, then "Chez Lila" → the tag is removed again. A cuisine set by
+  a brand or present before is left alone. Once the user taps a cuisine chip, or edits or removes
+  `cuisine` under "All tags", the name no longer changes it while the editor is open.
+- Existing POIs are never changed this way.
+
 ### Search
 
 `Cuisine.search(query)`. Query and candidates are simplified as for name suggestions
@@ -1185,6 +1235,24 @@ only if it consists of exactly: optional days, optional time ranges, optional `o
 **Closing time from the picker.** 00:00 becomes 24:00. Any other time at or before the opening
 time is stored as picked, which the syntax reads as "until that time the next morning"
 (`22:00-02:00`).
+
+### From a photo
+
+The AI scanner asks for `opening_hours` with English day codes, but the models – above all
+Gemini Nano – and the OCR fallback (which copies the sign's lines) can return the days as
+printed: `Lu-Ve 08:30-20:00; Sa 09:00-19:00`. `PoiExtractionNormalizer.cleanOpeningHours`
+therefore passes every extracted value through `DayNames.toEnglish`, which rewrites day names in
+English, French, Italian, Spanish, German, Dutch and Portuguese – two-letter and three-letter
+forms, full names, with or without accents and a trailing dot – into `Mo`…`Su`, and the word for
+"closed" into `off`. Everything else is left as it is; spaces around a `-` between two days or two
+times are dropped.
+
+Some abbreviations mean different days depending on the language (`Di`: Sunday in French,
+Tuesday in German and Dutch; `Do`: Sunday in Italian and Spanish, Thursday in German and Dutch;
+`Ma`: Tuesday in French, Italian and Spanish, Monday in Dutch). The whole value is therefore read
+in one language: the one that knows the most of its words, with ties going to the first in the
+order English, French, Italian, Spanish, German, Dutch, Portuguese. A value already in English
+comes back unchanged.
 
 ## Links and QR codes
 
@@ -1630,7 +1698,13 @@ than the name stands for; replacing that takes a confirmation.
    `disused:shop`).
 2. The entry is filed under the object's kind of place (`shop/clothes`), or under one in the
    same match group (bar / pub / restaurant). If entries of the exact kind fit, only those
-   are considered.
+   are considered. Exception: `shop=organic` is deprecated in OpenStreetMap (the recommended
+   tagging is the store type plus `organic=only`), so an object with it fits any `shop` entry
+   whose tags have `organic=only` or `organic=yes` – in practice organic supermarket and
+   convenience chains such as Bio C' Bon. For such a match the box also lists
+   `shop: organic → <the entry's value>`, and accepting replaces it; this is the only case
+   where the box changes the kind of place. `shop=health_food` (supplements, vitamins) is
+   another kind of place and is not matched with supermarkets.
 3. The object's `name` equals one of the names the entry is searched under (see
    [Matching what is typed](#matching-what-is-typed)), both simplified – so case, accents,
    spaces and punctuation do not matter, but it must be the whole name: no prefix, no word
@@ -2118,6 +2192,12 @@ to *My Settings → OAuth 2 applications → Register new application*:
 | Confidential application | No |
 | Permissions | "Read user preferences" (`read_prefs`) and "Modify the map" (`write_api`) |
 
+The form ticks *Confidential application* by default. If it stays ticked, the login page works,
+but swapping the code for a token fails with HTTP 401 `invalid_client` ("Client authentication
+failed due to unknown client, no client authentication included, or unsupported authentication
+method"), because the server then wants a client secret that the app does not send. Untick it on
+the application's edit page; the client id stays the same.
+
 Put the resulting client id into `local.properties` as `osm.oauth.clientId=…` and rebuild.
 Without it the app cannot log in: it opens on the [login screen](#login-screen), which shows
 these instructions and lets the developer look around without an account. Uploading is not
@@ -2311,7 +2391,17 @@ screen – on the condition that the service was started while the app was on sc
   notification permission the service runs all the same and Android lists it among the active
   apps; only the notification is missing.
 - **Stopped** by the corner button, the switch in the settings or "Stop" in the notification.
-  All three store `background = false`, so it stays off until the user switches it on again.
+  All three store `background = false`, so it stays off until the user switches it on again
+  or the app is next **started**.
+- **Back on at every start**: `MainActivity.onCreate` without saved state (a launch that
+  creates the screen anew: the first after the phone or the app was restarted, after the app
+  was swiped out of the recent apps, or after it was left with Back) calls `SurveyController.appStarted()`, which stores
+  `background = true`. Bringing an app that is still open back to the front is not a start
+  (the activity is `singleTask`; checked on the emulator on 2026-12-16: switched off, then Home
+  and the launcher icon, it stays off; Back and the icon, or the app ended and opened, it is
+  on again), nor is Android recreating the screen after turning the phone.
+  The service then starts as usual when the main screen comes to the front, under the same
+  conditions (explanation answered, precise location).
   Nothing else ends it: not standing still, not a low battery, not a timer
   (see [Not done](#not-done)).
 
@@ -2405,8 +2495,8 @@ towers and Wi-Fi networks for OpenCelliD and BeaconDB.") whose button **"GPS and
 opens a dialog of that name. Top to bottom – what can be changed first, the explanation last:
 
 1. Switch **"GPS in the background"**, with one of "Running: the position is exact the moment
-   you look at the phone. It costs battery.", "Off. The GPS runs only while the app is on
-   screen." or "Needs the permission for your precise location." (then disabled). It is the
+   you look at the phone. It costs battery.", "Off until the app is next started. The GPS runs
+   only while the app is on screen." or "Needs the permission for your precise location." (then disabled). It is the
    corner button in another place.
 2. Heading "Record along the way", then the switch **"Wi-Fi networks"** ("Sent to BeaconDB.",
    or "Wi-Fi is switched off on this phone, so none are heard." when neither Wi-Fi nor
@@ -2442,7 +2532,7 @@ opens a dialog of that name. Top to bottom – what can be changed first, the ex
 
 | Key | Type, default | Meaning |
 |---|---|---|
-| `background` | boolean, true | The service is wanted |
+| `background` | boolean, true | The service is wanted; set back to true at every start of the app |
 | `wifi`, `cells` | boolean, true | What is recorded |
 | `wifi_only` | boolean, false | Send only while the phone is on Wi-Fi |
 | `opencellid_token` | string, empty | The user's token |
@@ -2753,7 +2843,7 @@ limit is on. When the user comes back with the limit off, scans simply come ever
 
 ## Tests
 
-`./gradlew testDebugUnitTest` runs 317 JVM tests in `app/src/test/`; no device is needed.
+`./gradlew testDebugUnitTest` runs 330 JVM tests in `app/src/test/`; no device is needed.
 `NsiTest` reads the two brand files the build has just made (Gradle passes their folder as the
 system property `nsi.assets`), so it has to be started through Gradle, as Android Studio does.
 
@@ -2766,6 +2856,7 @@ system property `nsi.assets`), so it has to be started through Gradle, as Androi
 | `core/osm/UploadReminderTest.kt` | When uploading is suggested: 50 and 51 pending edits, two hours to the millisecond, nothing pending, a clock that was set back |
 | `core/types/PoiTypesTest.kt` | Every listed type gives an object the app lists, with its own key as main key and the label the rest of the app shows; no type twice; the common choices; the tags that go with a type; the types for elderly people and what their shared main tag stands for; search by label, value and synonym, its ranking, accents and punctuation, the limit; which typed tags are accepted and which are not |
 | `core/hours/OpeningHoursTest.kt` | Parsing, formatting, round trips, raw rules, closing time, suggested days |
+| `core/hours/DayNamesTest.kt` | Day names of each language into `Mo`…`Su`, dots and accents, English left alone, the same abbreviation read in the language of the text, the cleaned value parsing |
 | `core/cuisine/CuisineTest.kt` | Where the chooser applies, reading and writing the tag, toggling, labels, hand-typed values, suggestions per kind of place and country, search ranking and synonyms; every value in the suggestion lists and the country map is checked to be a listed value |
 | `core/links/LinksTest.kt` | What a code holds (forms of an address, tracking parameters, Wi-Fi and other content), website or menu, every social network with pages that are not profiles, forwarders, redirects within a site, the move to `https`, which key, listing and display, opening a stored value, the length limit |
 | `core/osm/OsmXmlTest.kt` | XML parsing (positions of ways and relations, which objects are members), XML writing and escaping, boxes |
@@ -2794,7 +2885,7 @@ was removed. The rules behind it are unchanged, and the quick menu shows the sam
 - download, markers, a closed POI shown greyed out;
 - the quick menu: opening it, moving it to another marker, "Still here" (button and marker turn
   green, the upload badge counts up) and taking that back, "Still closed" for a closed POI,
-  "Edit details" and the menu still there after the editor; closing it with a tap beside the markers, with
+  opening the editor (then a button, since 2026-12-16 a tap or swipe on the card) and the menu still there after it; closing it with a tap beside the markers, with
   system back and by walking away; staying open as number 13 after a walk of 35 m; its yellow
   border; the message with "Undo" above it after removing a POI; in the dark theme, with the
   font at 130 %, and in landscape;
@@ -2949,7 +3040,8 @@ The background GPS and the survey, on the emulator (API level 37, position set w
   along a second walk and – Wi-Fi being switched off – no Wi-Fi scans; the notification text
   follows the switches;
 - "Stop" in the notification: service and notification gone, no location request left,
-  `background` false; opening the app afterwards does not start it again;
+  `background` false; bringing the app back to the front afterwards does not start it again
+  (since 2026-12-16 a new start of the app does);
 - the third day of use (the counter written into the preferences by hand): the suggestion
   appears, its button opens "About phone", and it does not come back that day;
 - **nothing left the emulator**: every row of the queue still had `beacondb = 0` and
@@ -3507,3 +3599,51 @@ Still There is licensed under Apache-2.0, see [LICENSE](LICENSE).
 - **2026-12-15** – Licence: the app is under Apache-2.0 (`LICENSE`).
 - **2026-12-15** – The AI button of the POI menu is hidden by default; a switch "Show the AI
   button on a POI" in the [menu](#menu-dialog) turns it on (`AiPrefs.showButton`).
+- **2026-12-15** – The application id, `namespace` and Kotlin package are now
+  `io.github.tbo47.stillthere` (was the template's `com.example.stilltherepoisurvey`). Installing
+  it next to an older build gives a second app with its own login and database.
+- **2026-12-16** – Opening hours read from a photo get English day codes even when the AI copies
+  the sign's language (`Lu-Ve` → `Mo-Fr`). See [From a photo](#from-a-photo). New
+  `core/hours/DayNames.kt`, called from `PoiExtractionNormalizer.cleanOpeningHours`; the image and
+  OCR prompts and the Gemini Nano schema description now ask for English codes whatever the
+  language of the sign. Tests: 323 → 330 (`DayNamesTest`). Not yet checked on a device.
+- **2026-12-16** – A new restaurant, fast food, café or food court whose name contains
+  "crêperie" gets `cuisine=crepe`, one with "bistro" or "bistrot" `cuisine=french`. See
+  [From the name](#from-the-name). New `Cuisine.fromName`, `EditorSession.followName`. Tests:
+  330 → 334 (`CuisineTest`, `EditorSessionTest`). Not yet checked on a device.
+- **2026-12-16** – Share button next to the openstreetmap.org link at the bottom of the POI
+  editor: Android share sheet with the object URL. See [POI editor](#poi-editor). New
+  `shareLink` in `EditorScreen.kt`.
+- **2026-12-16** – AI icon in the top bar of the editor while a POI is being added (shown when
+  "Show the AI button on a POI" is on): it reads a sign and fills the form in, without saving. See
+  [Adding](#adding). `AiScanUiState.poiKey` is now nullable (`null` = the editor's POI); new
+  `MainViewModel.startAiScanInEditor`, `EditorSession.applyExtracted`, `AiReviewDialog(forEditor)`.
+  Unit tests pass. Checked on the emulator: the icon shows on "New: Cafe", opens the camera, a
+  photo with no text gives "Could not scan sign", and "Cancel" returns to the unchanged form. The
+  review and "Fill in" after a successful read are not yet checked on a device.
+- **2026-12-16** – Brand recognition: an object with the deprecated `shop=organic` now matches
+  organic `shop` entries (`organic=only|yes`), and accepting replaces `shop=organic` with the
+  entry's store type, e.g. `shop=supermarket` + `organic=only` for Bio C' Bon. Reported case:
+  "Bio c' Bon" got no brand box because NSI files it under `shop=supermarket` only (matching was
+  already case-insensitive). `shop=health_food` deliberately stays apart. Tests
+  `BrandMatchTest.theDeprecatedShopOrganicFitsAnyOrganicShopAndIsReplaced`,
+  `NsiTest.aShopTaggedWithTheDeprecatedShopOrganicIsRecognised`.
+- **2026-12-16** – "Show the AI button on a POI" is now on by default (`AiPrefs.showButton`
+  default and the `show_button` fallback `true`): the AI button of the quick menu and the AI icon
+  of the editor of a new POI show without going to the menu. See [Menu dialog](#menu-dialog).
+- **2026-12-16** – The AI icon is in the editor of every POI, not only of one being added. As
+  before, it fills the form and stores nothing. See [AI icon in the editor](#ai-icon-in-the-editor).
+- **2026-12-16** – The background GPS is switched back on at every start of the app
+  (`SurveyController.appStarted()`, called from `MainActivity.onCreate` without saved state).
+  Switched off from the corner button, the settings or the notification, it now stays off only
+  until the app is next started; the note of the settings switch says so ("Off until the app is
+  next started. …"). See [Background GPS and survey](#background-gps-and-survey).
+- **2026-12-16** – The quick menu no longer has an "Edit details" button: a tap anywhere on the
+  card outside its buttons, or swiping the card up by 40 dp, opens the editor. A handle at the top
+  of the card hints at the swipe; the card follows the finger up and springs back. "Still here"
+  takes the freed width; sideways, the buttons beside the text are 280 dp wide instead of 390.
+  See [Main screen](#main-screen). Changed: `PoiMenu` and `PoiMenuButtons` in `ui/MainScreen.kt`
+  (new `SwipeUpDistance`). iOS: a `.onTapGesture` and a `DragGesture` on the card, not a sheet.
+  No new tests; checked on the emulator: a tap on the name and a swipe up (also one starting on
+  "Still here") open the editor, a 70 px drag up or a drag down do not, neither moves the map,
+  "Still here" still checks and unchecks, and the layout sideways.

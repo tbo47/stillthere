@@ -1,5 +1,7 @@
 package io.github.tbo47.stillthere.ui
 
+import android.content.Context
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -52,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
@@ -84,6 +88,8 @@ import java.time.LocalDate
  * discarded where another one would be deleted.
  *
  * @param onMove the user wants to choose another position on the map
+ * @param onAi reads name, links, phone and hours off a photo into the form; null hides the
+ *   button (it is offered only when turned on in the menu)
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -98,6 +104,7 @@ fun EditorScreen(
     onScanned: (String) -> Unit,
     onSkipLinkCheck: () -> Unit,
     onClose: () -> Unit,
+    onAi: (() -> Unit)? = null,
 ) {
     val focusManager = LocalFocusManager.current
     // Leaves the name field first, so that the keyboard is not in the way of the camera.
@@ -132,6 +139,11 @@ fun EditorScreen(
                         }
                     },
                     actions = {
+                        if (onAi != null) {
+                            IconButton(onClick = { focusManager.clearFocus(); onAi() }) {
+                                Icon(painterResource(R.drawable.ic_ai_sparkle), contentDescription = "Read a sign with AI")
+                            }
+                        }
                         IconButton(onClick = scan) {
                             Icon(painterResource(R.drawable.ic_qr_code_scanner), contentDescription = "Scan QR code")
                         }
@@ -256,8 +268,16 @@ fun EditorScreen(
                 val element = session.poi.element
                 // A new POI has no page to link to: its id is the app's own until the upload.
                 if (!session.isNew) {
-                    TextButton(onClick = { uriHandler.openUri("$webBase/${element.type.apiName}/${element.id}") }) {
-                        Text("${element.type.apiName} ${element.id}, version ${element.version} on openstreetmap.org")
+                    val url = "$webBase/${element.type.apiName}/${element.id}"
+                    val context = LocalContext.current
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { uriHandler.openUri(url) }, modifier = Modifier.weight(1f, fill = false)) {
+                            Text("${element.type.apiName} ${element.id}, version ${element.version} on openstreetmap.org")
+                        }
+                        // Out of the way on purpose: a nice-to-have, not part of the survey.
+                        IconButton(onClick = { shareLink(context, url, PoiLabel.name(tags)) }) {
+                            Icon(Icons.Filled.Share, contentDescription = "Share the link to openstreetmap.org")
+                        }
                     }
                 }
                 session.poi.error?.let { error ->
@@ -726,4 +746,13 @@ private fun TagDialog(
             }
         },
     )
+}
+
+/** Opens the system share sheet with [url], titled with the POI's [name] when it has one. */
+private fun shareLink(context: Context, url: String, name: String?) {
+    val send = Intent(Intent.ACTION_SEND)
+        .setType("text/plain")
+        .putExtra(Intent.EXTRA_TEXT, url)
+        .apply { if (name != null) putExtra(Intent.EXTRA_SUBJECT, name) }
+    context.startActivity(Intent.createChooser(send, null))
 }

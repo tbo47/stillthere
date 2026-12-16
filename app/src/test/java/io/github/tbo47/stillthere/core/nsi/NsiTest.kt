@@ -181,6 +181,18 @@ class NsiTest {
         assertNull(austin.match(mapOf("shop" to "frozen_food", "name" to "picard")))
     }
 
+    @Test
+    fun aShopTaggedWithTheDeprecatedShopOrganicIsRecognised() {
+        val match = paris.match(mapOf("shop" to "organic", "name" to "Bio c' Bon"))
+        assertEquals("Bio C' Bon", match!!.item.displayName)
+        val after = NsiApply.complete(mapOf("shop" to "organic", "name" to "Bio c' Bon"), match, withSpelling = false)
+        assertEquals("supermarket", after["shop"])
+        assertEquals("only", after["organic"])
+        assertEquals("Q54312551", after["brand:wikidata"])
+        // A health food store sells supplements: another kind of place than an organic grocer.
+        assertNull(paris.match(mapOf("shop" to "health_food", "name" to "Bio c' Bon")))
+    }
+
     // ---- applying a suggestion -------------------------------------------------------------
 
     private fun item(name: String, category: String): NsiItem =

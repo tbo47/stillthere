@@ -422,6 +422,8 @@ fun AiProcessingDialog(
 fun AiReviewDialog(
     poiTitle: String,
     extracted: ExtractedPoi,
+    /** For the POI open in the editor: the values go into its form, and there is no editor to open. */
+    forEditor: Boolean = false,
     onSaveToPoi: (name: String?, website: String?, phone: String?, openingHours: String?) -> Unit,
     onOpenEditor: (name: String?, website: String?, phone: String?, openingHours: String?) -> Unit,
     onRetake: () -> Unit,
@@ -514,8 +516,10 @@ fun AiReviewDialog(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = onRetake) { Text("Retake") }
-                    TextButton(onClick = { onOpenEditor(selectedName, selectedWebsite, selectedPhone, selectedHours) }) {
-                        Text("Open in editor")
+                    if (!forEditor) {
+                        TextButton(onClick = { onOpenEditor(selectedName, selectedWebsite, selectedPhone, selectedHours) }) {
+                            Text("Open in editor")
+                        }
                     }
                 }
             }
@@ -525,7 +529,7 @@ fun AiReviewDialog(
                 onClick = { onSaveToPoi(selectedName, selectedWebsite, selectedPhone, selectedHours) },
                 enabled = anySelected,
             ) {
-                Text("Save to POI")
+                Text(if (forEditor) "Fill in" else "Save to POI")
             }
         },
         dismissButton = {

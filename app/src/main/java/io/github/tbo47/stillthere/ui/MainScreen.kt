@@ -7,6 +7,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -48,9 +49,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,6 +61,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -104,7 +109,7 @@ private val UntouchedBorder = 3.dp
 private val MenuTypeMaxWidth = 150.dp
 private val MenuButtonPadding = PaddingValues(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)
 
-/** Both buttons of the quick menu are tapped while walking: higher than the 40 dp of a plain button. */
+/** The buttons of the quick menu are tapped while walking: higher than the 40 dp of a plain button. */
 private val MenuButtonHeight = 48.dp
 
 /**
@@ -112,7 +117,10 @@ private val MenuButtonHeight = 48.dp
  * not below: height is what is short then, and "+" above the menu would meet the buttons at the top.
  */
 private val WideMenu = 600.dp
-private val WideMenuButtons = 390.dp
+private val WideMenuButtons = 280.dp
+
+/** How far the quick menu must be swiped up to open the editor; the card follows the finger that far. */
+private val SwipeUpDistance = 40.dp
 
 /**
  * The panel of the placing mode: what its text takes at most (a title, two lines of instruction,
@@ -536,8 +544,8 @@ private fun Busy(text: String) {
 
 /**
  * The quick menu of the POI whose marker the user tapped, or the one nearest to the centre of the map: which one it is,
- * and two buttons of the same size, "Still here" and "Edit details", the way to everything else
- * about it.
+ * and "Still here". A tap anywhere else on the card, or swiping it up, opens the editor ([onMore]), the
+ * way to everything else about it; the handle at its top hints at the swipe.
  *
  * @param enabled false while an upload runs, which must not meet with a new change. A download may:
  *                what it brings is put under the change, see [io.github.tbo47.stillthere.core.osm.EditMerge]
@@ -563,41 +571,77 @@ private fun PoiMenu(
     val canToggle = !poi.isNew && (CheckDate.KEY in poi.changes || CheckDate.needsCheck(poi.element.tags, today, freshFor))
     // Nobody has edited it for years: a yellow border, as on its marker. The editor says why.
     val untouched = CheckDate.untouchedYears(poi, today, freshFor)
+    // The swipe detector lives as long as the card; these keep it on the current POI and state.
+    val openEditor by rememberUpdatedState(onMore)
+    val canOpen by rememberUpdatedState(enabled)
+    // How far the card follows the finger up, in pixels (≤ 0); back to 0 when the finger lifts.
+    var lift by remember { mutableFloatStateOf(0f) }
 
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         shadowElevation = 4.dp,
         border = untouched?.let { BorderStroke(UntouchedBorder, AttentionYellow) },
-        modifier = modifier.fillMaxWidth().semantics {
+        modifier = modifier.fillMaxWidth().graphicsLayer { translationY = lift }.semantics {
             // A colour says nothing to a screen reader.
             if (untouched != null) stateDescription = untouchedText(untouched)
         },
     ) {
-        BoxWithConstraints(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            val wide = maxWidth >= WideMenu
-            val text: @Composable (Modifier) -> Unit = { PoiMenuText(number, nearby, disused, onDecide, it) }
-            val buttons: @Composable (Modifier) -> Unit = {
-                PoiMenuButtons(
-                    disused = disused,
-                    needsCheck = CheckDate.needsCheck(tags, today, freshFor),
-                    canToggle = canToggle,
-                    enabled = enabled,
-                    onCheck = onCheck,
-                    onMore = onMore,
-                    onAi = onAi,
-                    modifier = it,
-                )
-            }
-            if (wide) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    text(Modifier.weight(1f).padding(end = 12.dp))
-                    buttons(Modifier.width(WideMenuButtons))
+        // Inside the Surface, so that the ripple of a tap follows its rounded corners. The buttons
+        // take their own taps; a vertical drag that starts on one still swipes the card.
+        Column(
+            Modifier
+                .clickable(enabled = enabled, onClickLabel = "Edit details", onClick = onMore)
+                .pointerInput(Unit) {
+                    val threshold = SwipeUpDistance.toPx()
+                    var dragged = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { dragged = 0f },
+                        onDragEnd = {
+                            lift = 0f
+                            if (canOpen && dragged <= -threshold) openEditor()
+                        },
+                        onDragCancel = { lift = 0f },
+                    ) { change, dy ->
+                        change.consume()
+                        if (canOpen) {
+                            dragged += dy
+                            lift = dragged.coerceIn(-threshold, 0f)
+                        }
+                    }
+                },
+        ) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(top = 6.dp)
+                    .size(width = 32.dp, height = 4.dp)
+                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f), CircleShape),
+            )
+            BoxWithConstraints(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)) {
+                val wide = maxWidth >= WideMenu
+                val text: @Composable (Modifier) -> Unit = { PoiMenuText(number, nearby, disused, onDecide, it) }
+                val buttons: @Composable (Modifier) -> Unit = {
+                    PoiMenuButtons(
+                        disused = disused,
+                        needsCheck = CheckDate.needsCheck(tags, today, freshFor),
+                        canToggle = canToggle,
+                        enabled = enabled,
+                        onCheck = onCheck,
+                        onAi = onAi,
+                        modifier = it,
+                    )
                 }
-            } else {
-                Column {
-                    text(Modifier.fillMaxWidth())
-                    buttons(Modifier.fillMaxWidth().padding(top = 8.dp))
+                if (wide) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        text(Modifier.weight(1f).padding(end = 12.dp))
+                        buttons(Modifier.width(WideMenuButtons))
+                    }
+                } else {
+                    Column {
+                        text(Modifier.fillMaxWidth())
+                        buttons(Modifier.fillMaxWidth().padding(top = 8.dp))
+                    }
                 }
             }
         }
@@ -674,7 +718,7 @@ private fun PoiMenuText(
     }
 }
 
-/** The buttons of the quick menu: check/checked, Edit details, and AI scan when [onAi] is given. */
+/** The buttons of the quick menu: check/checked, and AI scan when [onAi] is given. The card itself opens the editor. */
 @Composable
 private fun PoiMenuButtons(
     disused: Boolean,
@@ -682,7 +726,6 @@ private fun PoiMenuButtons(
     canToggle: Boolean,
     enabled: Boolean,
     onCheck: () -> Unit,
-    onMore: () -> Unit,
     onAi: (() -> Unit)?,
     modifier: Modifier,
 ) {
@@ -709,15 +752,6 @@ private fun PoiMenuButtons(
                     modifier = Modifier.padding(start = 6.dp),
                 )
             }
-        }
-        OutlinedButton(onMore, buttonSize, enabled = enabled, contentPadding = MenuButtonPadding) {
-            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-            Text(
-                text = "Edit details",
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 6.dp),
-            )
         }
         if (onAi != null) OutlinedButton(
             onClick = onAi,

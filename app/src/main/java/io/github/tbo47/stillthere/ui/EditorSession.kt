@@ -6,6 +6,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.tbo47.stillthere.core.ai.PoiTagApplier
 import io.github.tbo47.stillthere.core.cuisine.Cuisine
 import io.github.tbo47.stillthere.core.hours.OhRule
 import io.github.tbo47.stillthere.core.hours.OpeningHours
@@ -124,6 +125,7 @@ class EditorSession(
 
     fun setName(text: String) {
         tags = if (text.isEmpty()) tags - "name" else tags + ("name" to text)
+        followName()
         suggestions = nsi?.suggest(text, tags).orEmpty()
     }
 
@@ -140,6 +142,7 @@ class EditorSession(
         if (replacements.isEmpty()) {
             tags = after
             acceptedBrand = suggestion.item
+            followName()
         } else {
             pendingSuggestion = PendingSuggestion(suggestion, after, replacements)
         }
@@ -149,6 +152,7 @@ class EditorSession(
         pendingSuggestion?.let {
             tags = it.tagsAfter
             acceptedBrand = it.suggestion.item
+            followName()
         }
         pendingSuggestion = null
     }
@@ -194,6 +198,7 @@ class EditorSession(
         tags = NsiApply.complete(tags, match, withSpelling = brandSpelling)
         acceptedBrand = match.item
         brandSpelling = false
+        followName()
     }
 
     /** "It is another business": written into the tags, so that nobody is asked again. */
@@ -256,8 +261,38 @@ class EditorSession(
     fun toggleCuisine(value: String) {
         // Pin whatever is showing first, so that removing a value does not make its chip vanish.
         cuisineChoices = cuisineChips
+        cuisineChosen = true
         tags = Cuisine.toggle(tags, value)
         if (value !in cuisineChoices) cuisineChoices = cuisineChoices + value
+    }
+
+    /** The cuisines the name of a new POI put in ([followName]), as long as nothing else set one. */
+    private var nameCuisines: List<String> = emptyList()
+
+    /** The user set the cuisine by hand: from then on the name does not change it. */
+    private var cuisineChosen = false
+
+    /**
+     * For a new POI, sets `cuisine` from the name ("Crêperie du Port" → `crepe`, "Le Bistrot" →
+     * `french`, see `Cuisine.fromName`) and takes it back when the name stops saying so. Only a
+     * cuisine that is empty or was set this way is touched; one chosen by hand, by a brand or
+     * by a scan is left alone.
+     */
+    private fun followName() {
+        if (!isNew || cuisineChosen || !Cuisine.appliesTo(tags)) return
+        val current = Cuisine.selected(tags)
+        if (current != nameCuisines) {
+            nameCuisines = emptyList()
+            return
+        }
+        val wanted = Cuisine.fromName(name)
+        if (wanted == current) return
+        tags = if (wanted.isEmpty()) tags - Cuisine.KEY else tags + (Cuisine.KEY to Cuisine.format(wanted))
+        nameCuisines = wanted
+    }
+
+    init {
+        followName()
     }
 
     /** The scan of a QR code that is going on, or null. Moved along by the view model. */
@@ -303,6 +338,7 @@ class EditorSession(
     fun setTag(oldKey: String?, key: String, value: String) {
         val k = key.trim()
         if (k.isEmpty()) return
+        if (k == Cuisine.KEY || oldKey == Cuisine.KEY) cuisineChosen = true
         val result = LinkedHashMap<String, String>()
         var placed = false
         for ((existingKey, existingValue) in tags) {
@@ -316,8 +352,20 @@ class EditorSession(
         tags = result
     }
 
+    /**
+     * What the AI scanner read off a sign, as the user kept it in its review: each value given
+     * replaces the one in the form (see `PoiTagApplier`); nothing is stored yet.
+     */
+    fun applyExtracted(name: String?, website: String?, phone: String?, openingHours: String?) {
+        tags = PoiTagApplier.apply(tags, name, website, phone, openingHours)
+        followName()
+        suggestions = emptyList()
+    }
+
     fun removeTag(key: String) {
+        if (key == Cuisine.KEY) cuisineChosen = true
         tags = tags - key
+        if (key == "name") followName()
         // The list of brands belongs to a name that may just have been removed.
         suggestions = emptyList()
     }

@@ -1,5 +1,6 @@
 package io.github.tbo47.stillthere.core.ai
 
+import io.github.tbo47.stillthere.core.hours.DayNames
 import io.github.tbo47.stillthere.core.hours.OhRule
 import io.github.tbo47.stillthere.core.hours.OpeningHours
 import io.github.tbo47.stillthere.core.hours.WeekdayRule
@@ -48,7 +49,7 @@ Inspect the photo of a shop front door, storefront sign, or restaurant menu and 
 - name: The business or venue name if clearly visible; otherwise null.
 - website: Official website URL (include https:// if omitted on the sign) or social handle URL if printed; otherwise null.
 - phone: Contact telephone number as printed (keep country/area code if present); otherwise null.
-- opening_hours: Convert any visible opening hours into valid OpenStreetMap opening_hours syntax using 24-hour times and two-letter English day codes (Mo, Tu, We, Th, Fr, Sa, Su, PH), e.g. "Mo-Fr 09:00-18:00; Sa 10:00-14:00; Su off". Use null if no hours are visible.
+- opening_hours: Convert any visible opening hours into valid OpenStreetMap opening_hours syntax using 24-hour times and two-letter English day codes (Mo, Tu, We, Th, Fr, Sa, Su, PH) whatever the language of the sign (French "Lu-Ve" is "Mo-Fr"), e.g. "Mo-Fr 09:00-18:00; Sa 10:00-14:00; Su off". Use null if no hours are visible.
 - Never guess or invent information not visible in the image.
 """
 
@@ -65,7 +66,7 @@ Respond ONLY with a single JSON object with exact keys:
         appendLine("- name: Business or venue name if clearly present; otherwise null.")
         appendLine("- website: Website URL (include https:// if omitted) if present; otherwise null.")
         appendLine("- phone: Contact telephone number if present; otherwise null.")
-        appendLine("- opening_hours: Convert opening hours into OpenStreetMap opening_hours syntax using 24-hour times and two-letter English day codes (Mo, Tu, We, Th, Fr, Sa, Su, PH), e.g. \"Mo-Fr 09:00-18:00; Sa 10:00-14:00\". Use null if absent.")
+        appendLine("- opening_hours: Convert opening hours into OpenStreetMap opening_hours syntax using 24-hour times and two-letter English day codes (Mo, Tu, We, Th, Fr, Sa, Su, PH) whatever the language of the text (French \"Lu-Ve\" is \"Mo-Fr\"), e.g. \"Mo-Fr 09:00-18:00; Sa 10:00-14:00\". Use null if absent.")
         appendLine("- Never invent fields not supported by the text.")
         if (forJson) {
             appendLine()
@@ -122,10 +123,10 @@ object PoiExtractionNormalizer {
         return text
     }
 
+    /** Tidies dashes and separators and turns the sign's day names into `Mo`…`Su` ([DayNames]). */
     fun cleanOpeningHours(value: String?): String? {
         val text = cleanText(value) ?: return null
-        val normalized = text
-            .replace(DASHES, "-")
+        val normalized = DayNames.toEnglish(text.replace(DASHES, "-"))
             .replace(Regex("\\s*;\\s*"), "; ")
             .replace(Regex("\\s*,\\s*"), ",")
         return normalized

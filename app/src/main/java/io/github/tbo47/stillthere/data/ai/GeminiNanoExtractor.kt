@@ -29,7 +29,7 @@ data class ExtractedPoiSchema(
     var website: String = "",
     @param:Guide(description = "Contact telephone number as printed, or empty string if absent")
     var phone: String = "",
-    @param:Guide(description = "OpenStreetMap opening_hours format e.g. Mo-Fr 09:00-18:00; Sa 10:00-14:00, or empty string if absent")
+    @param:Guide(description = "Opening hours in OpenStreetMap opening_hours format with 24-hour times and English two-letter day codes Mo Tu We Th Fr Sa Su, whatever the language of the sign, e.g. Mo-Fr 09:00-18:00; Sa 10:00-14:00, or empty string if absent")
     var openingHours: String = "",
 )
 

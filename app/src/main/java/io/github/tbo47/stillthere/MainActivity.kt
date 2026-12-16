@@ -67,6 +67,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         // A cold start through the login redirect; a recreated activity must not replay it.
         if (savedInstanceState == null) handleLoginRedirect(intent)
+        // Every start turns the background GPS back on; switched off, it stays off only until then.
+        if (savedInstanceState == null) (application as StillThereApp).container.survey.appStarted()
         val webBase = (application as StillThereApp).container.server.webBase
         setContent {
             StillTherePOISurveyTheme {
@@ -140,6 +142,8 @@ private fun App(viewModel: MainViewModel, webBase: String) {
     // The GPS in the background and the survey: started here, and here its two questions are asked.
     SurveyHost(active = !needsLogin)
 
+    val aiPrefs by viewModel.aiPrefs.collectAsStateWithLifecycle()
+
     val login: () -> Unit = {
         CustomTabsIntent.Builder().build().launchUrl(context, viewModel.beginLogin())
     }
@@ -194,6 +198,7 @@ private fun App(viewModel: MainViewModel, webBase: String) {
                     onScanned = viewModel::qrScanned,
                     onSkipLinkCheck = viewModel::skipLinkCheck,
                     onClose = viewModel::closeEditor,
+                    onAi = if (aiPrefs.showButton) viewModel::startAiScanInEditor else null,
                 )
             }
         }
@@ -245,8 +250,9 @@ private fun AiScanHost(viewModel: MainViewModel) {
             onCancel = viewModel::cancelAiScan,
         )
         is AiScanUiState.Review -> AiReviewDialog(
-            poiTitle = PoiLabel.title(scan.poi.tags),
+            poiTitle = PoiLabel.title(viewModel.editor?.takeIf { scan.forEditor }?.tags ?: scan.poi.tags),
             extracted = scan.extracted,
+            forEditor = scan.forEditor,
             onSaveToPoi = viewModel::applyAiResultAndSave,
             onOpenEditor = viewModel::applyAiResultInEditor,
             onRetake = viewModel::retakeAiPhoto,

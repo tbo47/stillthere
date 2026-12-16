@@ -154,6 +154,15 @@ class SurveyController(private val context: Context, http: OkHttpClient) {
     // ---- the service -----------------------------------------------------------------------
 
     /**
+     * The app has been started (not merely brought back to the front): the background GPS is
+     * wanted again, even if it was switched off last time. It begins once the app is on screen
+     * ([appVisible]), and not before the explanation has been answered.
+     */
+    fun appStarted() {
+        settings.update { it.copy(background = true) }
+    }
+
+    /**
      * The app has come on screen: the day counts as a day of use, the service is started if it
      * is wanted, and what waits is sent. Only from here and from [start] is the service ever
      * started, because Android lets an app begin using the position in the background only
@@ -181,7 +190,7 @@ class SurveyController(private val context: Context, http: OkHttpClient) {
         return launchService()
     }
 
-    /** The switch: off. It stays off until it is switched on again. */
+    /** The switch: off. It stays off until it is switched on again or the app is next started. */
     fun stop() {
         settings.update { it.copy(background = false) }
         context.stopService(Intent(context, SurveyService::class.java))

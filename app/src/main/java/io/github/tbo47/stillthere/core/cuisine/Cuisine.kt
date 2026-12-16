@@ -199,6 +199,26 @@ object Cuisine {
         return if (next.isEmpty()) tags - KEY else tags + (KEY to format(next))
     }
 
+    /**
+     * Words of a name that say what a place serves, compared after [NsiText.simplify] (no
+     * accents, lower case): "Crêperie du Port" serves crêpes, "Le Bistrot" French food.
+     */
+    private val NAME_WORDS = linkedMapOf(
+        "creperie" to "crepe", "creperies" to "crepe",
+        "bistro" to "french", "bistros" to "french", "bistrot" to "french", "bistrots" to "french",
+    )
+
+    private val NAME_WORD_SEPARATORS = Regex("[^\\p{L}\\p{M}\\p{N}]+")
+
+    /**
+     * The cuisines a name gives away, in the order their words come in the name; empty for
+     * most names. Only whole words count: "Bistronomie" says nothing.
+     */
+    fun fromName(name: String?): List<String> =
+        name.orEmpty().split(NAME_WORD_SEPARATORS)
+            .mapNotNull { NAME_WORDS[NsiText.simplify(it)] }
+            .distinct()
+
     /** "Fish and chips" for `fish_and_chips`; unknown values are made readable the same way. */
     fun label(value: String): String = BY_VALUE[value]?.label ?: prettify(value)
 

@@ -139,4 +139,17 @@ class CuisineTest {
         assertEquals(Cuisine.OPTIONS.size, found("").size)
         assertEquals(emptyList<String>(), found("zzz"))
     }
+
+    @Test
+    fun aNameCanSayWhatIsServed() {
+        assertEquals(listOf("crepe"), Cuisine.fromName("Crêperie du Port"))
+        assertEquals(listOf("crepe"), Cuisine.fromName("LA CREPERIE"))
+        assertEquals(listOf("crepe"), Cuisine.fromName("Crêperie-Grill"))
+        assertEquals(listOf("french"), Cuisine.fromName("Le Bistrot d'Antoine"))
+        assertEquals(listOf("french"), Cuisine.fromName("Bistro 21"))
+        assertEquals(listOf("crepe", "french"), Cuisine.fromName("Crêperie Bistrot Le Bistro"))
+        assertEquals(emptyList<String>(), Cuisine.fromName("Bistronomie"))
+        assertEquals(emptyList<String>(), Cuisine.fromName("Chez Lila"))
+        assertEquals(emptyList<String>(), Cuisine.fromName(null))
+    }
 }

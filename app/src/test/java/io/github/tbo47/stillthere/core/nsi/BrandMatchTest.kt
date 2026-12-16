@@ -26,6 +26,8 @@ class BrandMatchTest {
             """{"n":"Sol (Spain)","k":"shop","v":"clothes","t":{"brand":"Sol","brand:wikidata":"Q601","name":"Sol","shop":"clothes"},"i":["001"]}""",
             """{"n":"Chez Nous Market","k":"shop","v":"convenience","t":{"brand":"Chez Nous Market","name":"Chez Nous Market","shop":"convenience"},"i":["001"]}""",
             """{"n":"Colis Vert","k":"amenity","v":"post_office","t":{"amenity":"post_office","brand":"Colis Vert","brand:wikidata":"Q700","name":"Colis Vert","operator":"Colis Vert SA","operator:wikidata":"Q701"},"i":["001"]}""",
+            """{"n":"Vert Bio","k":"shop","v":"supermarket","t":{"brand":"Vert Bio","brand:wikidata":"Q1000","name":"Vert Bio","organic":"only","shop":"supermarket"},"i":["001"]}""",
+            """{"n":"Petit Bio","k":"shop","v":"convenience","t":{"brand":"Petit Bio","brand:wikidata":"Q1001","name":"Petit Bio","organic":"only","shop":"convenience"},"i":["001"]}""",
             """{"n":"Far Away Mart","k":"shop","v":"supermarket","t":{"brand":"Far Away Mart","brand:wikidata":"Q800","name":"Far Away Mart","shop":"supermarket"},"i":["us"]}""",
             """{"n":"Thé Vert","k":"shop","v":"tea","t":{"brand":"Thé Vert","brand:wikidata":"Q900","name":"Thé Vert","opening_hours":"24/7","shop":"tea"},"i":["001"],"p":["^opening_hours$","^brand$"]}""",
         ),
@@ -35,6 +37,25 @@ class BrandMatchTest {
     )
 
     private fun keys(match: BrandMatch?) = match!!.changes.map { it.key }
+
+    @Test
+    fun theDeprecatedShopOrganicFitsAnyOrganicShopAndIsReplaced() {
+        val tags = mapOf("shop" to "organic", "name" to "Vert Bio")
+        val match = index.match(tags)!!
+        assertEquals("Vert Bio", match.item.displayName)
+        assertEquals(TagChange("shop", "organic", "supermarket"), match.changes.first())
+        val after = NsiApply.complete(tags, match, withSpelling = false)
+        assertEquals("supermarket", after["shop"])
+        assertEquals("only", after["organic"])
+        assertEquals("Q1000", after["brand:wikidata"])
+
+        assertEquals("convenience", index.match(mapOf("shop" to "organic", "name" to "Petit Bio"))!!.changes.first().after)
+        // Not organic in the index: a shop=organic is no frozen food chain.
+        assertNull(index.match(mapOf("shop" to "organic", "name" to "Frigo Roi")))
+        // Outside the deprecated tag, the kinds stay apart.
+        assertNull(index.match(mapOf("shop" to "health_food", "name" to "Vert Bio")))
+        assertNull(index.match(mapOf("shop" to "convenience", "name" to "Vert Bio")))
+    }
 
     @Test
     fun aNameThatIsABrandIsRecognised() {

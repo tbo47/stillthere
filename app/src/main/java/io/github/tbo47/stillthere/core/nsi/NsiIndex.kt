@@ -150,7 +150,9 @@ class NsiIndex private constructor(
      * it yet. A cautious guess, to be put to the user:
      *
      * - the object is open, and the entry is filed under the same kind of place or one NSI
-     *   treats as interchangeable (bar / pub / restaurant);
+     *   treats as interchangeable (bar / pub / restaurant). An object with the deprecated
+     *   `shop=organic` fits any `shop` entry with `organic=only|yes`, and accepting also
+     *   replaces `shop=organic` with the entry's store type;
      * - the object's `name` – failing that its `brand`, then its `operator` – equals one of the
      *   entry's names once both are reduced by [NsiText.simplify]. No prefixes, no "nearly";
      * - the entry has an id ([NsiItem.idKey]) and the object does not carry it. An object
@@ -165,11 +167,14 @@ class NsiIndex private constructor(
         if (PoiKind.clearPrefix(mainKey) != mainKey) return null // closed: the brand has left
         val category = "$mainKey/${tags[mainKey]}"
         val kinds = related[category] ?: setOf(category)
+        val organicShop = category == DEPRECATED_ORGANIC
+        fun fitsKind(item: NsiItem) =
+            if (organicShop) item.key == mainKey && item.tags["organic"] in ORGANIC_VALUES else item.category in kinds
 
         for (nameKey in MATCHED_KEYS) {
             val wanted = NsiText.simplify(tags[nameKey].orEmpty())
             if (wanted.isEmpty()) continue
-            val fitting = items.filter { it.idKey != null && it.category in kinds && wanted in it.fullKeys }
+            val fitting = items.filter { it.idKey != null && fitsKind(it) && wanted in it.fullKeys }
             if (fitting.isEmpty()) continue
             // It names one of the brands this name stands for: nothing to ask.
             if (fitting.any { it.id in idsIn(tags[it.idKey]) }) return null
@@ -180,8 +185,9 @@ class NsiIndex private constructor(
             val idKey = item.idKey ?: continue
             if (item.id in idsIn(tags["not:$idKey"])) return null
 
-            val changes = NsiApply.changes(tags, item)
+            var changes = NsiApply.changes(tags, item)
             if (changes.none { it.key == idKey }) return null // the entry itself asks to keep the id
+            if (organicShop) changes = listOf(TagChange(mainKey, tags[mainKey], item.value)) + changes
             val official = item.tags["name"]?.takeIf { nameKey == "name" && !NsiApply.isNameless(item) }
             val current = tags[idKey]?.trim()?.takeIf { it.isNotEmpty() }
             return BrandMatch(
@@ -305,6 +311,14 @@ class NsiIndex private constructor(
             }
             return NsiIndex(items, related, codes, lat, lon)
         }
+
+        /**
+         * `shop=organic` is deprecated in OpenStreetMap: the store type plus `organic=only`.
+         * NSI files organic chains (Bio C' Bon, Biocoop) under that store type, so an object
+         * still tagged this way is matched against every organic `shop` entry instead.
+         */
+        private const val DEPRECATED_ORGANIC = "shop/organic"
+        private val ORGANIC_VALUES = setOf("only", "yes")
 
         private val SEARCHED_KEYS = setOf("name", "brand", "operator", "short_name", "alt_name", "official_name")
 

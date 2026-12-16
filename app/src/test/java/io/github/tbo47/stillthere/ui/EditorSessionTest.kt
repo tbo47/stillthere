@@ -1,6 +1,7 @@
 package io.github.tbo47.stillthere.ui
 
 import io.github.tbo47.stillthere.core.nsi.NsiIndex
+import io.github.tbo47.stillthere.core.osm.LatLon
 import io.github.tbo47.stillthere.core.osm.OsmElement
 import io.github.tbo47.stillthere.core.osm.OsmType
 import io.github.tbo47.stillthere.core.osm.Poi
@@ -104,5 +105,43 @@ class EditorSessionTest {
     @Test
     fun aNewNameSavedEarlierIsNotAskedAboutAgain() {
         assertTrue(session(changes = mapOf("name" to "Chez Lila")).obsoleteTags.isEmpty())
+    }
+
+    // ---- cuisine from the name of a new POI ----
+
+    private fun newPoi(tags: Map<String, String> = mapOf("amenity" to "restaurant")) =
+        EditorSession(Poi(OsmElement.newNode(LatLon(48.85, 2.35)), tags))
+
+    @Test
+    fun theNameOfANewPlaceSetsItsCuisine() {
+        val s = newPoi()
+        s.setName("Crêperie du Port")
+        assertEquals("crepe", s.tags["cuisine"])
+        s.setName("Le Bistrot")
+        assertEquals("french", s.tags["cuisine"])
+        s.setName("Chez Lila")
+        assertFalse("cuisine" in s.tags)
+    }
+
+    @Test
+    fun aCuisineChosenByHandIsLeftAlone() {
+        val s = newPoi()
+        s.setName("Bistro")
+        s.toggleCuisine("italian")
+        s.setName("Chez Lila")
+        assertEquals("french;italian", s.tags["cuisine"])
+        val t = newPoi(mapOf("amenity" to "restaurant", "cuisine" to "pizza"))
+        t.setName("Bistro")
+        assertEquals("pizza", t.tags["cuisine"])
+    }
+
+    @Test
+    fun onlyNewPlacesThatServeFood() {
+        val existing = session(mapOf("amenity" to "restaurant"))
+        existing.setName("Le Bistrot")
+        assertFalse("cuisine" in existing.tags)
+        val shop = newPoi(mapOf("shop" to "clothes"))
+        shop.setName("Le Bistrot")
+        assertFalse("cuisine" in shop.tags)
     }
 }

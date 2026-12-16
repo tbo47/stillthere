@@ -90,13 +90,19 @@ sealed interface Placement {
 }
 
 sealed interface AiScanUiState {
-    val poiKey: String
+    /**
+     * The stored POI the scan is for, or null for the POI open in the editor (one being added):
+     * its result then fills in the editor's form instead of being saved.
+     */
+    val poiKey: String?
 
-    data class Setup(override val poiKey: String) : AiScanUiState
-    data class Camera(override val poiKey: String) : AiScanUiState
-    data class Processing(override val poiKey: String, val status: String) : AiScanUiState
-    data class Review(override val poiKey: String, val poi: Poi, val extracted: ExtractedPoi) : AiScanUiState
-    data class Error(override val poiKey: String, val message: String) : AiScanUiState
+    val forEditor: Boolean get() = poiKey == null
+
+    data class Setup(override val poiKey: String?) : AiScanUiState
+    data class Camera(override val poiKey: String?) : AiScanUiState
+    data class Processing(override val poiKey: String?, val status: String) : AiScanUiState
+    data class Review(override val poiKey: String?, val poi: Poi, val extracted: ExtractedPoi) : AiScanUiState
+    data class Error(override val poiKey: String?, val message: String) : AiScanUiState
 }
 
 data class MainUiState(
@@ -873,17 +879,24 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
         }
     }
 
+    /** The AI button of the editor: fills the open form from a sign, storing nothing. */
+    fun startAiScanInEditor() {
+        if (editor == null || _state.value.uploading) return
+        aiScan = if (app.aiSettings.value.isConfigured) AiScanUiState.Camera(null) else AiScanUiState.Setup(null)
+    }
+
     fun openAiSettingsDuringScan() {
-        val poiKey = aiScan?.poiKey ?: return
+        val active = aiScan ?: return
         aiJob?.cancel()
-        aiScan = AiScanUiState.Setup(poiKey)
+        aiScan = AiScanUiState.Setup(active.poiKey)
     }
 
     fun onAiPhotoCaptured(bitmap: Bitmap) {
-        val poiKey = aiScan?.poiKey ?: run {
+        val active = aiScan ?: run {
             bitmap.recycle()
             return
         }
+        val poiKey = active.poiKey
         aiJob?.cancel()
         aiScan = AiScanUiState.Processing(poiKey, "Preparing extraction…")
         aiJob = viewModelScope.launch {
@@ -893,7 +906,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
                         aiScan = AiScanUiState.Processing(poiKey, status)
                     }
                 }
-                val poi = repository.poi(poiKey)
+                val poi = if (poiKey == null) editor?.poi else repository.poi(poiKey)
                 if (poi == null) {
                     aiScan = null
                     return@launch
@@ -910,9 +923,9 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     }
 
     fun retakeAiPhoto() {
-        val poiKey = aiScan?.poiKey ?: return
+        val active = aiScan ?: return
         aiJob?.cancel()
-        aiScan = AiScanUiState.Camera(poiKey)
+        aiScan = AiScanUiState.Camera(active.poiKey)
     }
 
     fun cancelAiScan() {
@@ -927,8 +940,9 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
         openingHours: String?,
     ) {
         val review = aiScan as? AiScanUiState.Review ?: return
+        val poiKey = review.poiKey ?: return fillEditorFromAi(name, website, phone, openingHours)
         viewModelScope.launch {
-            val poi = repository.poi(review.poiKey) ?: review.poi
+            val poi = repository.poi(poiKey) ?: review.poi
             val updated = PoiTagApplier.apply(poi.tags, name, website, phone, openingHours)
             val stamped = CheckDate.saved(poi.tags, updated, LocalDate.now())
             if (stamped == poi.tags) {
@@ -950,8 +964,9 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
         openingHours: String?,
     ) {
         val review = aiScan as? AiScanUiState.Review ?: return
+        val poiKey = review.poiKey ?: return fillEditorFromAi(name, website, phone, openingHours)
         viewModelScope.launch {
-            val poi = repository.poi(review.poiKey) ?: review.poi
+            val poi = repository.poi(poiKey) ?: review.poi
             val updated = PoiTagApplier.apply(poi.tags, name, website, phone, openingHours)
             val country = repository.countryAt(poi.position.lat, poi.position.lon)
             if (_state.value.uploading) return@launch
@@ -960,6 +975,12 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
             editor = session
             session.nsi = repository.nsiAt(poi.position.lat, poi.position.lon)
         }
+    }
+
+    /** Puts what was read into the open editor's form; nothing is stored before its own button. */
+    private fun fillEditorFromAi(name: String?, website: String?, phone: String?, openingHours: String?) {
+        editor?.applyExtracted(name, website, phone, openingHours)
+        aiScan = null
     }
 
     override fun onCleared() {

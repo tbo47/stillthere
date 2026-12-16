@@ -336,7 +336,7 @@ fun SurveySettingsDialog(onDismiss: () -> Unit) {
                     note = when {
                         !canRun -> "Needs the permission for your precise location."
                         running -> "Running: the position is exact the moment you look at the phone. It costs battery."
-                        else -> "Off. The GPS runs only while the app is on screen."
+                        else -> "Off until the app is next started. The GPS runs only while the app is on screen."
                     },
                     checked = prefs.background && canRun,
                     enabled = canRun,

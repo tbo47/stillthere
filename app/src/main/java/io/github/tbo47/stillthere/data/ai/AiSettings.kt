@@ -38,8 +38,8 @@ enum class AiMethod(
 data class AiPrefs(
     val method: AiMethod? = null,
     val claudeApiKey: String = "",
-    /** Whether the POI menu shows the AI button. Off until the user turns it on in the menu. */
-    val showButton: Boolean = false,
+    /** Whether the POI menu shows the AI button. On until the user turns it off in the menu. */
+    val showButton: Boolean = true,
 ) {
     val isConfigured: Boolean
         get() = method != null && (method != AiMethod.CLAUDE || claudeApiKey.isNotBlank())
@@ -69,7 +69,7 @@ class AiSettings(context: Context) {
     private fun read() = AiPrefs(
         method = AiMethod.of(prefs.getString(KEY_METHOD, null)),
         claudeApiKey = prefs.getString(KEY_CLAUDE_API_KEY, "").orEmpty(),
-        showButton = prefs.getBoolean(KEY_SHOW_BUTTON, false),
+        showButton = prefs.getBoolean(KEY_SHOW_BUTTON, true),
     )
 
     private companion object {
