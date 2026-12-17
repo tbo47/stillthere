@@ -3857,3 +3857,9 @@ Still There is licensed under Apache-2.0, see [LICENSE](LICENSE).
   used to count as "open again". Fixed: a brand picked while typing a name left
   `healthcare=pharmacy` on what was no pharmacy any more. Tests: 338 → 367 (`TypeChangeTest`, more
   in `ObsoleteTagsTest`, `EditorSessionTest`, `PoiRulesTest`, `NsiTest`). Checked on the emulator.
+- **2026-12-17** – Privacy policy for the Play Store listing: `PRIVACY.md` at the top of the
+  repository, to be linked from Play Console as
+  `https://github.com/tbo47/stillthere/blob/main/PRIVACY.md`. It lists the permissions, what is
+  stored on the phone and every service data goes to (OpenStreetMap, the tile servers, BeaconDB,
+  OpenCelliD, websites behind QR codes, ML Kit metrics, Anthropic). Keep it in step when the app
+  starts sending data anywhere new. No link to it inside the app yet.
