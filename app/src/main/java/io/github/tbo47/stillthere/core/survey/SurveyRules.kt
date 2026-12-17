@@ -5,7 +5,7 @@ import io.github.tbo47.stillthere.core.osm.LatLon
 import kotlin.math.abs
 
 /**
- * What the background survey records, and when it scans. The scheme is Network Survey's
+ * What the survey records, and when it scans. The scheme is Network Survey's
  * (`DbUploadStore`, `WifiOptOut` in its source): a scan is kept only with an accurate position,
  * and only after the phone has moved on since the last one that was kept. The numbers that
  * differ from Network Survey's are marked.

@@ -316,13 +316,13 @@ fun MenuDialog(
                 OutlinedButton(onClick = { viewModel.clearDownloads(); onDismiss() }) { Text("Remove downloaded data") }
 
                 Spacer(Modifier.height(16.dp))
-                Text("GPS and survey", style = MaterialTheme.typography.titleSmall)
+                Text("Cell towers and Wi-Fi", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "The GPS in the background, and recording cell towers and Wi-Fi networks for OpenCelliD and BeaconDB.",
+                    "Recording cell towers and Wi-Fi networks along the way, for BeaconDB and OpenCelliD.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                OutlinedButton(onClick = { showSurveySettings = true }) { Text("GPS and survey…") }
+                OutlinedButton(onClick = { showSurveySettings = true }) { Text("Cell towers and Wi-Fi…") }
 
                 Spacer(Modifier.height(16.dp))
                 Text("AI sign & menu scanner", style = MaterialTheme.typography.titleSmall)

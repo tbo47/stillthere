@@ -14,8 +14,7 @@ app sends data only to the services listed below, and only for the purpose given
 
 | Permission | What it is used for |
 |---|---|
-| Precise location | Showing where you are on the map, downloading the places around you, and placing a new place where you stand. If you leave recording on, also recording which cell towers and Wi-Fi networks are heard where (see below). |
-| Location in a foreground service, notifications | Keeping the GPS running while the app is not on screen, so the position is exact when you come back. A permanent notification shows while it runs; you can stop it from the notification, from the map or in the settings. |
+| Precise location | Showing where you are on the map, downloading the places around you, and placing a new place where you stand. If you leave recording on, also recording which cell towers and Wi-Fi networks are heard where (see below). The app uses your location only while it is on screen, never in the background. |
 | Wi-Fi and network state | Scanning for Wi-Fi networks for the survey, and checking whether you are on Wi-Fi for the "Over Wi-Fi only" setting. |
 | Camera | Scanning a QR code on a shop's door or menu, and taking a photo of a sign for the optional AI reader. Asked for only when you first use one of these features. Pictures are not stored. |
 | Internet | Talking to the services below. |
@@ -44,9 +43,9 @@ See the [OpenStreetMap Foundation privacy policy](https://osmfoundation.org/wiki
 imagery, from Esri (server.arcgisonline.com). Like any website, these servers see your IP
 address and which part of the map is shown.
 
-**BeaconDB and OpenCelliD** (only while the background GPS runs and recording is on; you can
-turn it off when the app first asks, or later under "GPS and survey"). The app sends GPS
-positions along your way together with the cell towers and Wi-Fi networks heard there, to
+**BeaconDB and OpenCelliD** (only if recording is on; you can turn it off when the app first
+asks, or later in the menu under "Cell towers and Wi-Fi"). The app records only while it is on
+screen. It sends GPS positions along your way together with the cell towers and Wi-Fi networks heard there, to
 [BeaconDB](https://beacondb.net) and, if you entered your own OpenCelliD access token, to
 [OpenCelliD](https://opencellid.org). These are public databases that let other devices find
 their position without GPS. No name, account or device identifier is sent to BeaconDB; OpenCelliD
