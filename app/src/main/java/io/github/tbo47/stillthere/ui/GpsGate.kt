@@ -66,14 +66,13 @@ class GpsGate(private val check: () -> GpsNeed?) {
 
 /**
  * Keeps an eye on the permission and on the phone's location switch, and asks for the
- * permission once by itself when the gate becomes [active].
+ * permission once by itself when the app first shows.
  *
- * @param active false while the login screen is showing: one question at a time
  * @param check what is missing right now
  * @param onOpen nothing is missing (any more)
  */
 @Composable
-fun rememberGpsGate(active: Boolean, check: () -> GpsNeed?, onOpen: () -> Unit): GpsGate {
+fun rememberGpsGate(check: () -> GpsNeed?, onOpen: () -> Unit): GpsGate {
     val context = LocalContext.current
     val activity = LocalActivity.current
     val gate = remember { GpsGate(check) }
@@ -109,8 +108,8 @@ fun rememberGpsGate(active: Boolean, check: () -> GpsNeed?, onOpen: () -> Unit):
         onDispose { context.unregisterReceiver(receiver) }
     }
 
-    LaunchedEffect(active) {
-        if (active && gate.needsPermission) gate.ask()
+    LaunchedEffect(Unit) {
+        if (gate.needsPermission) gate.ask()
     }
     LaunchedEffect(gate.need) { if (gate.need == null) onOpen() }
     return gate

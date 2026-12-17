@@ -113,7 +113,7 @@ fun SurveyButton(onMessage: (String) -> Unit, modifier: Modifier = Modifier) {
  * starting the service when the app comes on screen, the explanation shown once, and the
  * suggestion about Android's Wi-Fi scan limit. It draws nothing unless a dialog is due.
  *
- * @param active false while the login screen is showing: nothing starts and nothing is asked
+ * @param active false while the GPS gate is showing: nothing starts and nothing is asked
  */
 @Composable
 fun SurveyHost(active: Boolean) {

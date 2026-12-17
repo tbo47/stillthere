@@ -54,10 +54,10 @@ by dragging the map under a pin ([Adding and moving a POI](#adding-and-moving-a-
 
 Edits are stored on the phone and uploaded together, in one changeset, when the user asks.
 
-The app is for people who contribute: until an OpenStreetMap account is connected it shows a
-[login screen](#login-screen) and nothing else. Nor can it be used without the GPS: the precise
-location has to be allowed and the phone's location switched on ([The GPS gate](#the-gps-gate)).
-Once past both, the data of the place the user is at is fetched without asking
+An OpenStreetMap account is needed only to upload: the app is used without one, and the upload
+dialog and the menu offer the login ([Logging in](#logging-in)). It cannot be used without the
+GPS, though: the precise location has to be allowed and the phone's location switched on
+([The GPS gate](#the-gps-gate)). Once past that, the data of the place the user is at is fetched without asking
 ([Download](#download)).
 
 Beside the editing, the app keeps the GPS busy – on screen and, until the user stops it, in the
@@ -176,7 +176,7 @@ File by file:
 | `data/LinkResolver.kt` | Follows the redirects of a link with `HEAD` requests. No Android import |
 | `StillThereApp.kt` | Application class; creates the objects above once (`AppContainer`) |
 | `SurveyService.kt` | [The service](#the-service) that keeps the GPS running off screen, and its notification |
-| `MainActivity.kt` | The only activity: login redirect, the login screen or else the main screen with the editor as an overlay, permissions |
+| `MainActivity.kt` | The only activity: login redirect, the main screen with the editor as an overlay, permissions |
 | `ui/MainViewModel.kt` | State of the main screen, all user actions, the placing mode (`Placement`, `MapCamera`, `MapFocus`) |
 | `ui/MainScreen.kt` | Map, its centre lines, buttons, the quick menu of a POI, the status line; the pin and the panel of the placing mode |
 | `ui/MapPane.kt` | The MapLibre view: style, markers, gestures, what it reports about its camera (`MapCallbacks`) |
@@ -188,9 +188,8 @@ File by file:
 | `ui/LinksEditor.kt` | The link rows, the "Scan QR code" button and the dialogs that follow a scan |
 | `ui/ObsoleteTagsUi.kt` | The box and the dialog that offer to remove the previous business's tags |
 | `ui/QrScanner.kt` | The camera screen: permission, live picture, handing frames to `QrDecoder` |
-| `ui/Dialogs.kt` | Upload dialog, menu dialog, `formatDistance` |
+| `ui/Dialogs.kt` | Upload dialog, menu dialog, the login offer they share (`LoginOffer`), `formatDistance` |
 | `ui/ConflictDialog.kt` | The question which of two versions of a POI is right |
-| `ui/LoginScreen.kt` | What shows instead of the map while no account is connected ([Login screen](#login-screen)) |
 | `ui/GpsGate.kt` | The dialog that covers everything until the GPS can be used ([The GPS gate](#the-gps-gate)) |
 | `ui/SurveyUi.kt` | The button in the corner of the map, the explanation shown once, the suggestion, and the "GPS and survey" dialog ([Background GPS and survey](#background-gps-and-survey)) |
 | `tools/build_nsi.py` | Converts name-suggestion-index into the two brand files; run by the build |
@@ -202,50 +201,49 @@ lets the editor step aside for a moment while its POI gets a new position on the
 
 ## Screens
 
-### Login screen
+### Logging in
 
-Shown instead of everything else while no OpenStreetMap account is connected: at the first
-start, after "Log out" in the menu, and after an upload that the server refused with 401 (which
-forgets the login). Everything the app does ends in an upload under the user's name, so without
-an account there is nothing to do in it. Nothing happens behind this screen: the map is not
-created, the location permission is not asked for, nothing is downloaded.
+There is no login screen: the app opens on the map whether an account is connected or not, and
+everything but the upload works without one – downloading, confirming, editing, adding, moving
+and removing POIs, the survey. Edits wait on the phone as they always do. (Until 2026-12-17 a
+login screen stood in front of everything; Google Play's review cannot create accounts, and an
+app that shows nothing but a login risks being rejected.)
 
-Centred, top to bottom:
+The login is offered where it is needed, in the [upload dialog](#upload-dialog) and in the
+[menu](#menu-dialog), by the same block (`LoginOffer` in `ui/Dialogs.kt`), top to bottom:
 
-1. "Still There", as a headline;
-2. "Walk past the shops and cafés around you, confirm the ones that are still there and fix
-   what has changed – directly in OpenStreetMap.";
-3. smaller and greyer: "Everything you confirm or change is saved to OpenStreetMap under your
-   name, so the app needs your OpenStreetMap account before it can do anything.";
-4. the button **"Log in to OpenStreetMap"**, which opens the authorisation page in a browser tab
-   (step 2 of [OpenStreetMap login](#openstreetmap-login)). Whoever is not logged in in that
-   browser gets OpenStreetMap's own login form first, which has a "Sign Up" tab;
-5. the outlined button **"Create an account"**, which opens `<web base>/user/new`, the sign-up
-   form, in a browser tab;
-6. small print: "New to OpenStreetMap? Create the account in the browser, confirm the e-mail
+1. a sentence saying what the account is for – in the upload dialog "Your changes are saved to
+   OpenStreetMap under your name. Log in to your OpenStreetMap account to upload them.", in the
+   menu "Not logged in. The account is needed only to upload your changes.";
+2. side by side, the button **"Log in"**, which opens the authorisation page in a browser tab
+   (step 2 of [OpenStreetMap login](#openstreetmap-login)) – whoever is not logged in in that
+   browser gets OpenStreetMap's own login form first, which has a "Sign Up" tab – and the
+   outlined button **"Create an account"**, which opens `<web base>/user/new`, the sign-up form;
+3. small print: "New to OpenStreetMap? Create the account in the browser, confirm the e-mail
    you get, then come back here and log in." The app has no way of noticing that an account
    now exists, so the user has to press "Log in" afterwards.
 
-The app does not open the browser by itself at start: the user first reads what for.
-
 While the token is being fetched – the browser has come back with a code – a spinner and
-"Logging in…" stand in place of items 4 to 6. When that succeeds the main screen replaces this
-one, with the message "Logged in as …"; the location permission is asked for then, and the data
-of the place is fetched. A login that fails or that the user refused leaves the screen as it is
-and says why in a snackbar ("The resource owner denied the request", "This login link does not
-belong to a login started here", "Login failed (HTTP 401): …").
+"Logging in…" stand in place of the block. When that succeeds the block gives way to the name
+("Logged in as …" in the upload dialog, the name and "Log out" in the menu) and the snackbar says
+"Logged in as …". The dialog the user started from is still open, with its changeset comment
+(kept across a recreated activity), so "Upload" is the next tap. A login that fails or that the
+user refused leaves the block as it is and says why in a snackbar ("The resource owner denied the
+request", "This login link does not belong to a login started here", "Login failed (HTTP 401):
+…").
+
+"Log out" in the menu forgets the account and changes nothing else: pending edits stay. An upload
+the server refuses with 401 or 403 forgets the login the same way, keeps the edits, and says
+"OpenStreetMap did not accept the login. Please log in again." (a long snackbar); the upload
+dialog then offers the login again.
 
 **A build without a client id** cannot log in at all (see
-[OpenStreetMap login](#openstreetmap-login)). Items 4 to 6 are replaced by the setup
-instructions in the error colour – the text the menu dialog shows – a text button **"Look
-around without logging in"** and, below it, "Nothing can be uploaded from this build." The
-button lets the screen go until the app is closed; it is not remembered. It is there for
-whoever builds the app and has no client id yet, and a build that can log in never offers it.
+[OpenStreetMap login](#openstreetmap-login)). In place of the block, both dialogs show the setup
+instructions in the error colour; "Upload" stays disabled.
 
 ### The GPS gate
 
-The app cannot be used without the GPS. After the [login screen](#login-screen), never on top of
-it, a dialog covers the main screen for as long as one of these is missing (`GpsNeed`, checked in
+The app cannot be used without the GPS. From the first start, a dialog covers the main screen for as long as one of these is missing (`GpsNeed`, checked in
 this order, one shown at a time):
 
 | Missing | Title | Text below the common sentence | Button |
@@ -515,8 +513,8 @@ one for the editor (`MainViewModel.startAiScanInEditor`).
 
 ### Upload dialog
 
-Shows, in this order: the login state (a "Log in to OpenStreetMap" button, or "Logged in as
-…", or setup instructions when the build has no client id); the changeset comment, pre-filled
+Shows, in this order: the login state (the login offer described in [Logging in](#logging-in),
+or "Logged in as …", or setup instructions when the build has no client id); the changeset comment, pre-filled
 (see [Upload](#upload)) and editable; and every pending edit with its tag changes written as
 `key: old → new`, `+ key = value` (added) or `− key = value` (removed), each with an undo button
 that throws that POI's changes away. A pending removal shows no tag lines but, in red, "Delete"
@@ -528,8 +526,6 @@ least one edit without an open conflict and the comment is not empty. An edit wi
 conflict has, in red, "Someone else changed this too. It is not uploaded until you choose which
 version to keep." and a button "Choose…" that opens [the question](#the-question) on top of the
 dialog. The proposed comment does not count such edits.
-Since the [login screen](#login-screen) exists, the login button of this dialog and of the menu
-is no longer reached: a build that can log in shows them to a logged-in user only.
 
 ### Suggesting the upload
 
@@ -545,8 +541,8 @@ one of these is true:
 A tap on the line opens the [upload dialog](#upload-dialog). It is only a suggestion: nothing is
 sent without "Upload" there, and it cannot be dismissed, but it covers nothing that is needed
 and goes when the edits are uploaded or discarded. It comes before the line about old data,
-which would otherwise hide it, and after the red one. It is not shown in the placing mode, nor
-in a build that cannot log in. An edit the server refused, or one with an open conflict, still
+which would otherwise hide it, and after the red one. It is not shown in the placing mode. Without an account it shows all the same: the dialog it opens offers the
+login. An edit the server refused, or one with an open conflict, still
 counts: the dialog says what is wrong with it.
 
 Edits grow old while nothing happens that redraws the screen, so the clock is read again every
@@ -555,8 +551,8 @@ minute while the app is on screen and each time it comes back (`rememberNow` in
 
 ### Menu dialog
 
-Account (the user's name and "Log out", which closes the dialog and leads back to the
-[login screen](#login-screen); the setup instructions in a build without a client id), "How long
+Account (the user's name and "Log out"; without an account the login offer of
+[Logging in](#logging-in); the setup instructions in a build without a client id), "How long
 a POI stays green" (three chips, "60 days", "6 months" and "12 months", of which one is
 selected; a tap takes effect at once on everything that shows whether a POI is checked, see
 [Check dates](#check-dates); the note above them says that schools, hospitals, churches and the
@@ -2053,14 +2049,12 @@ by a box younger than 3 days: nothing shown. Covered only by older ones: it is f
 **When a download starts.** By the user: a tap on the update button (there while no changes wait
 for upload, whatever the age of the data), on the status line, or on "Download this area" in the
 panel of the placing mode. By the app: every time the list is rebuilt for a list centre that is
-**not covered, or only by a box older than 3 days** – the device has moved, the user has let go of the map, an account has just
-been connected, the editor has closed – as long as all of the following holds
+**not covered, or only by a box older than 3 days** – the device has moved, the user has let go of the map, the editor has closed – as long as all of the following holds
 (`core/osm/AutoDownload.kt`):
 
 | Condition | Why |
 |---|---|
 | No download or upload is running | |
-| The login screen has been passed | Nothing happens behind it |
 | No POI is open in the editor | Stored data is not replaced under an open editor; the download follows when it closes |
 | While the map follows the device: the device's position is known | Before the first fix the map only shows where the app was used last |
 | While the user moves the map by hand: zoom 15 or closer (`MIN_ZOOM = 15.0`) | Further out the user is finding their way, and every time the finger lets go would be a request. A phone shows about 1.5 km at zoom 15, a little more than one download |
@@ -2331,9 +2325,8 @@ method"), because the server then wants a client secret that the app does not se
 the application's edit page; the client id stays the same.
 
 Put the resulting client id into `local.properties` as `osm.oauth.clientId=…` and rebuild.
-Without it the app cannot log in: it opens on the [login screen](#login-screen), which shows
-these instructions and lets the developer look around without an account. Uploading is not
-possible then. For the sandbox, register on master.apis.dev.openstreetmap.org instead (it has
+Without it the app cannot log in: the upload dialog and the menu show these instructions instead
+of the "Log in" button, and uploading is not possible. Everything else works. For the sandbox, register on master.apis.dev.openstreetmap.org instead (it has
 its own accounts) and add `osm.server=dev`.
 
 **Flow.**
@@ -2354,8 +2347,8 @@ its own accounts) and add `osm.server=dev`.
 
 OSM access tokens do not expire. Logging out forgets the token and the name locally.
 
-Whether a name is stored decides what the app shows: the [login screen](#login-screen) or the
-map. An account is created at `<web base>/user/new`; the app only opens that page.
+Whether a name is stored decides only whether the upload is possible; the app is used either
+way ([Logging in](#logging-in)). An account is created at `<web base>/user/new`; the app only opens that page.
 
 The web base is `https://www.openstreetmap.org` (sandbox: same host as its API).
 
@@ -2503,7 +2496,7 @@ screen – on the condition that the service was started while the app was on sc
 
 - **Started** from two places only, both with the app on screen: `SurveyController.appVisible()`,
   called every time the main screen comes to the front (never behind the
-  [login screen](#login-screen)), and the switch. It starts when the setting `background` is on
+  [GPS gate](#the-gps-gate)), and the switch. It starts when the setting `background` is on
   (the default), the [explanation](#the-explanation-shown-once) has been answered, and the
   **precise** location is permitted. With the approximate position alone there is no satellite
   fix, and Android hands out neither Wi-Fi networks nor cell towers.
@@ -3114,8 +3107,8 @@ changed), "Replace" (the id changed, the box gone, the button "Save"). The wordi
 and the dialog for an id the list does not know was changed after that run and has not been
 looked at on a device since.
 
-The login screen and the automatic download, on the emulator (started read-only, so nothing of
-this stayed on it):
+The login screen (gone since 2026-12-17) and the automatic download, on the emulator (started
+read-only, so nothing of this stayed on it):
 
 - a build without a client id opens on the login screen with the setup instructions; the
   location permission is asked for only after "Look around without logging in";
@@ -3137,8 +3130,14 @@ this stayed on it):
 - with a POI open in the editor and the position set to a place without data: nothing is
   fetched; "Downloading…" the moment the editor is closed.
 
-Not tried on a device: a login that succeeds, with the login screen giving way to the map by
-itself. The mouse wheel of the emulator zooms the map without counting as a gesture of the user
+Without a login screen (2026-12-17), on the emulator (read-only), with the app's data cleared
+and the build's real client id: the app opens on the map with the explanation of the background
+GPS; the data of the place is downloaded without an account; the menu shows "Not logged in…" with
+"Log in" and "Create an account"; after confirming a POI the upload button shows 1 and its dialog
+the login offer above the comment and the edit, with "Upload" disabled; "Log in" opens the
+browser, and Back returns to the dialog with the comment and the edit still there.
+
+Not tried on a device: a login that succeeds, with the dialog showing the name by itself. The mouse wheel of the emulator zooms the map without counting as a gesture of the user
 (see [Map](#map)), so zooming in with it over a place without data fetches nothing until the
 map is touched.
 
@@ -3294,7 +3293,8 @@ permission and the location switched off:
 - the permission refused twice: the next "Allow" changes the dialog to the way through the
   app's settings, and so does a new start of the app; allowing it there and going back opens the
   app;
-- the login screen shows without the dialog while the location is off.
+- the login screen showed without the dialog while the location was off (before 2026-12-17,
+  when the login screen went).
 
 On a phone with Google Play services, Google's own warning "No location access" may lie over the
 dialog for a moment after the location is switched off.
@@ -3387,9 +3387,7 @@ Deliberate limits of this first version:
   on the screen of the app, not with a notification.
 - When the user and somebody else have both moved the same node, the user's position wins without
   a question.
-- No use without an account: a build that can log in has no way past the login screen, not
-  even to look at the map.
-- No use without the GPS either, not even to look at the map or to upload what waits. A phone on
+- No use without the GPS, not even to look at the map or to upload what waits. A phone on
   which the location cannot be switched on (forbidden by an employer, for instance) cannot use
   the app. A device without a satellite receiver can: the gate asks for the location switch, not
   for the receiver.
@@ -3488,15 +3486,15 @@ Things that cost time on Android and will have equivalents:
   three things matter: mark the download as running in the same state change that records
   "no data here" (otherwise the red line flashes); keep the hold after a failure (a phone
   without a connection reports a new position every second); and evaluate the rule when the
-  login completes and when the editor closes, not only when the position changes.
+  editor closes, not only when the position changes.
 - Translate `EditMerge` together with `EditMergeTest`. Around it, hand the version the user saw
   to the function that saves, not just the key of the object: by then a download or the
   comparison in the background may have stored another one. And keep the reading, changing and
   writing of an edit in one step (the app uses a mutex), but never hold it during a request.
-- Ask for the location permission when the map first shows, not at launch: on a first start
-  the login screen comes first, and two questions at once are one too many. The
-  [GPS gate](#the-gps-gate) comes after the login for the same reason, and before the explanation
-  of the background GPS.
+- Do not put a login in front of the app: Google Play's review cannot create accounts, and Apple's
+  App Review asks for the same. Offer it at upload, as [Logging in](#logging-in) describes. The
+  [GPS gate](#the-gps-gate) comes before the explanation of the background GPS: one question at
+  a time.
 - A position request that does not say "best accuracy" lets the system save power by leaving
   the satellites alone. On Android the request needed an explicit quality before the fused
   provider used GPS (see [Location](#location)); check on a device, outdoors, that the reported
@@ -3863,3 +3861,12 @@ Still There is licensed under Apache-2.0, see [LICENSE](LICENSE).
   stored on the phone and every service data goes to (OpenStreetMap, the tile servers, BeaconDB,
   OpenCelliD, websites behind QR codes, ML Kit metrics, Anthropic). Keep it in step when the app
   starts sending data anywhere new. No link to it inside the app yet.
+- **2026-12-17** – No login screen any more: the app opens on the map without an account, and the
+  login is offered in the upload dialog and the menu (`LoginOffer`, with "Log in", "Create an
+  account" and the small print), as Google Play's review cannot create accounts. Downloads,
+  edits and the survey work without one; the upload reminder shows without one too. A refused
+  login (401/403) at upload forgets it and keeps the edits, with a long snackbar. The upload
+  dialog's comment survives a recreated activity. Removed: `ui/LoginScreen.kt`,
+  `MainViewModel.needsLogin`, `lookingAround`, `lookAround`, the `active` parameter of
+  `rememberGpsGate`, the login condition of `AutoDownload`. See [Logging in](#logging-in).
+  Unit tests pass; checked on the emulator.

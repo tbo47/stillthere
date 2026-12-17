@@ -203,10 +203,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
         }
         viewModelScope.launch { repository.revision.collect { refresh() } }
         viewModelScope.launch {
-            app.auth.userName.collect { name ->
-                _state.update { it.copy(userName = name) }
-                refresh() // past the login screen: the place may want its data now
-            }
+            app.auth.userName.collect { name -> _state.update { it.copy(userName = name) } }
         }
     }
 
@@ -462,7 +459,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
             val fetch = AutoDownload.wanted(
                 needed = status != AreaStatus.FRESH,
                 busy = s.busy != null,
-                ready = !needsLogin && editor == null,
+                ready = editor == null,
                 tracking = s.tracking,
                 hasFix = s.gps != null,
                 zoom = camera?.zoom ?: savedZoom,
@@ -659,8 +656,9 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
                 say(summary, conflictKey = result.undecided.firstOrNull())
             } catch (e: OsmApiException) {
                 if (e.isUnauthorized) {
+                    // The edits stay; the upload dialog offers the login again.
                     app.auth.logout()
-                    say("OpenStreetMap did not accept the login. Please log in again.")
+                    sayLong("OpenStreetMap did not accept the login. Please log in again.")
                 } else {
                     say("Upload failed: ${describe(e)}")
                 }
@@ -683,29 +681,9 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
 
     // ---- account ---------------------------------------------------------------------------
 
-    /**
-     * The user chose to look at a build that cannot log in at all (no client id): the login
-     * screen stays away until the app is started again.
-     */
-    var lookingAround: Boolean by mutableStateOf(false)
-        private set
-
     /** The browser has come back from the login page and the token is being fetched. */
     var loggingIn: Boolean by mutableStateOf(false)
         private set
-
-    /**
-     * No OpenStreetMap account is connected. Everything the app does ends in an upload, so until
-     * there is one the login screen stands in front of the rest.
-     */
-    val needsLogin: Boolean get() = _state.value.userName == null && !lookingAround
-
-    /** Past the login screen without an account: only offered where logging in is impossible. */
-    fun lookAround() {
-        if (isLoginConfigured) return
-        lookingAround = true
-        refresh()
-    }
 
     /** The page to open in a browser to log in. */
     fun beginLogin(): Uri = app.auth.beginLogin()

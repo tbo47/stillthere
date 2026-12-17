@@ -9,10 +9,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -28,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
@@ -53,6 +56,45 @@ internal const val LOGIN_SETUP_HELP =
         "put its client id into local.properties as osm.oauth.clientId=…, and rebuild."
 
 /**
+ * Logging in, for whoever has no account connected yet. The app is used without one; only the
+ * upload needs it, so this shows in the upload dialog and in the menu.
+ *
+ * @param why the sentence above the buttons: what the account is for, where it shows
+ * @param busy the browser has come back from the login page and the app is fetching the token
+ */
+@Composable
+private fun LoginOffer(
+    why: String,
+    configured: Boolean,
+    busy: Boolean,
+    onLogin: () -> Unit,
+    onSignUp: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        when {
+            !configured -> Text(LOGIN_SETUP_HELP, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            busy -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
+                Text("Logging in…", style = MaterialTheme.typography.bodyMedium)
+            }
+            else -> {
+                Text(why, style = MaterialTheme.typography.bodyMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onLogin) { Text("Log in") }
+                    OutlinedButton(onClick = onSignUp) { Text("Create an account") }
+                }
+                Text(
+                    "New to OpenStreetMap? Create the account in the browser, confirm the e-mail " +
+                        "you get, then come back here and log in.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/**
  * Review and send the pending edits: who is logged in, what will be uploaded (each entry can be
  * taken back), and the changeset comment.
  */
@@ -61,11 +103,14 @@ fun UploadDialog(
     state: MainUiState,
     viewModel: MainViewModel,
     onLogin: () -> Unit,
+    onSignUp: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     var edits by remember { mutableStateOf<List<Poi>?>(null) }
-    var comment by remember { mutableStateOf("") }
-    var commentTouched by remember { mutableStateOf(false) }
+    // Saveable: the dialog stays open while the user logs in in the browser, which may cost the
+    // activity its life.
+    var comment by rememberSaveable { mutableStateOf("") }
+    var commentTouched by rememberSaveable { mutableStateOf(false) }
 
     // Reverting an entry or settling a conflict changes a count, which reloads the list and the
     // proposed comment.
@@ -82,10 +127,17 @@ fun UploadDialog(
         title = { Text("Upload to OpenStreetMap") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                when {
-                    !viewModel.isLoginConfigured -> Text(LOGIN_SETUP_HELP, style = MaterialTheme.typography.bodyMedium)
-                    state.userName == null -> Button(onClick = onLogin) { Text("Log in to OpenStreetMap") }
-                    else -> Text("Logged in as ${state.userName}", style = MaterialTheme.typography.bodyMedium)
+                if (state.userName == null) {
+                    LoginOffer(
+                        why = "Your changes are saved to OpenStreetMap under your name. " +
+                            "Log in to your OpenStreetMap account to upload them.",
+                        configured = viewModel.isLoginConfigured,
+                        busy = viewModel.loggingIn,
+                        onLogin = onLogin,
+                        onSignUp = onSignUp,
+                    )
+                } else {
+                    Text("Logged in as ${state.userName}", style = MaterialTheme.typography.bodyMedium)
                 }
                 when {
                     list == null -> Unit
@@ -194,6 +246,7 @@ fun MenuDialog(
     state: MainUiState,
     viewModel: MainViewModel,
     onLogin: () -> Unit,
+    onSignUp: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     var showSurveySettings by remember { mutableStateOf(false) }
@@ -220,10 +273,16 @@ fun MenuDialog(
             Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
                 Text("OpenStreetMap account", style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.height(4.dp))
-                when {
-                    !viewModel.isLoginConfigured -> Text(LOGIN_SETUP_HELP, style = MaterialTheme.typography.bodySmall)
-                    state.userName == null -> OutlinedButton(onClick = onLogin) { Text("Log in") }
-                    else -> Row(verticalAlignment = Alignment.CenterVertically) {
+                if (state.userName == null) {
+                    LoginOffer(
+                        why = "Not logged in. The account is needed only to upload your changes.",
+                        configured = viewModel.isLoginConfigured,
+                        busy = viewModel.loggingIn,
+                        onLogin = onLogin,
+                        onSignUp = onSignUp,
+                    )
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(state.userName, modifier = Modifier.weight(1f))
                         TextButton(onClick = viewModel::logout) { Text("Log out") }
                     }

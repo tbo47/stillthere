@@ -474,8 +474,8 @@ private fun StatusLine(state: MainUiState, placing: Boolean, onDownload: () -> U
             onClick = onDownload,
         )
         // Before the line about old data, which would otherwise hide it for as long as it shows.
-        // Without an account there is no uploading: a build that cannot log in, see LoginScreen.
-        !placing && state.userName != null && UploadReminder.due(state.pendingEdits, state.oldestEditAt, now) -> StatusText(
+        // Also without an account: the upload dialog it opens asks for the login.
+        !placing && UploadReminder.due(state.pendingEdits, state.oldestEditAt, now) -> StatusText(
             uploadReminderText(state.pendingEdits),
             NoticeBackground, NoticeText,
             onClick = onUpload,

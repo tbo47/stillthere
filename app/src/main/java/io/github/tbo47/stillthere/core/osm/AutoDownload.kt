@@ -12,8 +12,6 @@ package io.github.tbo47.stillthere.core.osm
  *   out they are finding their way, not looking at shops;
  * - not where a download has just failed, or where the user has just removed the data
  *   ([HOLD_RADIUS_M] around that spot). There the user decides, with the "download" button;
- * - not before an OpenStreetMap account is connected: until then the app shows its login
- *   screen and nothing else;
  * - not while a POI is open in the editor: the data is not replaced under it. The download
  *   comes when the editor closes, if it is still wanted then.
  */
@@ -27,7 +25,7 @@ object AutoDownload {
     /**
      * @param needed   no downloaded data covers [center], or none that is fresh
      * @param busy     a download or an upload is running
-     * @param ready    the user is looking at the map: past the login screen, no editor open
+     * @param ready    the user is looking at the map: no editor open
      * @param tracking the map follows the device
      * @param hasFix   the device's position is known
      * @param zoom     of the map

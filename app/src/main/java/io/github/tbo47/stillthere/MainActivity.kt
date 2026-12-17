@@ -45,7 +45,6 @@ import io.github.tbo47.stillthere.ui.ConflictDialog
 import io.github.tbo47.stillthere.ui.EditorScreen
 import io.github.tbo47.stillthere.ui.EditorSession
 import io.github.tbo47.stillthere.ui.GpsGateDialog
-import io.github.tbo47.stillthere.ui.LoginScreen
 import io.github.tbo47.stillthere.ui.MainScreen
 import io.github.tbo47.stillthere.ui.MainViewModel
 import io.github.tbo47.stillthere.ui.MenuDialog
@@ -116,56 +115,38 @@ private fun App(viewModel: MainViewModel, webBase: String) {
         }
     }
 
-    // Without an OpenStreetMap account there is nothing to do here: the login screen comes first.
-    val needsLogin = state.userName == null && !viewModel.lookingAround
-
-    // Nor without the GPS. Not on top of the login screen: one question at a time.
+    // The app cannot be used without the GPS. An OpenStreetMap account is needed only to upload:
+    // the upload dialog asks for it.
     val gpsGate = rememberGpsGate(
-        active = !needsLogin,
         check = { viewModel.gpsMissing },
         onOpen = viewModel::startLocation,
     )
-    LaunchedEffect(needsLogin) {
-        if (needsLogin) {
-            // Logged out from the menu, or the server refused the login during an upload.
-            showMenu = false
-            showUpload = false
-        }
-    }
     // Position updates only while the app is on screen.
     LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.startLocation() }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.stopLocation() }
     // The GPS in the background and the survey: started here, and here its two questions are asked.
-    SurveyHost(active = !needsLogin && gpsGate.need == null)
+    SurveyHost(active = gpsGate.need == null)
 
     val aiPrefs by viewModel.aiPrefs.collectAsStateWithLifecycle()
 
     val login: () -> Unit = {
         CustomTabsIntent.Builder().build().launchUrl(context, viewModel.beginLogin())
     }
+    val signUp: () -> Unit = {
+        CustomTabsIntent.Builder().build().launchUrl(context, viewModel.signUpUrl)
+    }
 
     Box(Modifier.fillMaxSize()) {
         // The main screen places the messages itself, above what it shows at its lower edge.
-        Scaffold(snackbarHost = { if (needsLogin) SnackbarHost(snackbar) }) { padding ->
-            if (needsLogin) {
-                LoginScreen(
-                    configured = viewModel.isLoginConfigured,
-                    busy = viewModel.loggingIn,
-                    onLogin = login,
-                    onSignUp = { CustomTabsIntent.Builder().build().launchUrl(context, viewModel.signUpUrl) },
-                    onLookAround = viewModel::lookAround,
-                    modifier = Modifier.padding(padding),
-                )
-            } else {
-                MainScreen(
-                    state = state,
-                    viewModel = viewModel,
-                    onOpenUpload = { showUpload = true },
-                    onOpenMenu = { showMenu = true },
-                    snackbar = { SnackbarHost(snackbar) },
-                    modifier = Modifier.padding(padding),
-                )
-            }
+        Scaffold { padding ->
+            MainScreen(
+                state = state,
+                viewModel = viewModel,
+                onOpenUpload = { showUpload = true },
+                onOpenMenu = { showMenu = true },
+                snackbar = { SnackbarHost(snackbar) },
+                modifier = Modifier.padding(padding),
+            )
         }
 
         // The editor slides over the main screen, which stays alive underneath: the map keeps
@@ -213,10 +194,10 @@ private fun App(viewModel: MainViewModel, webBase: String) {
     }
 
     if (showUpload) {
-        UploadDialog(state, viewModel, onLogin = login) { showUpload = false }
+        UploadDialog(state, viewModel, onLogin = login, onSignUp = signUp) { showUpload = false }
     }
     if (showMenu) {
-        MenuDialog(state, viewModel, onLogin = login) { showMenu = false }
+        MenuDialog(state, viewModel, onLogin = login, onSignUp = signUp) { showMenu = false }
     }
     AiScanHost(viewModel)
     // Last, so that it lies over the upload dialog it may have been opened from.
@@ -224,7 +205,7 @@ private fun App(viewModel: MainViewModel, webBase: String) {
         ConflictDialog(it.poi, onChoose = viewModel::resolveConflict, onDismiss = viewModel::postponeDecision)
     }
     // Over everything, and without closing any of it: with the GPS back on, the work goes on where it was.
-    if (!needsLogin) GpsGateDialog(gpsGate)
+    GpsGateDialog(gpsGate)
 }
 
 @Composable
