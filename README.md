@@ -3,6 +3,20 @@
 An Android app to keep the shops, restaurants or cafes on
 [OpenStreetMap](https://www.openstreetmap.org) up to date while walking down a street.
 
+It can use AI to save typing: I take a photo of the signs on a shop's front door, or of a menu,
+and the app reads the name, website, phone number and opening hours from it. I check the result
+before it is saved.
+
+## Screenshots
+
+| Tap a marker to see the place | “Still here” confirms it | Edit name, cuisine and more | Opening hours in a few taps |
+|:---:|:---:|:---:|:---:|
+| <img src="screenshots/01_map.png" width="200" alt="Map with numbered markers and a card for the clothes shop Free'P'Star, with its opening hours and a Still here button"> | <img src="screenshots/02_checked.png" width="200" alt="The same card after tapping Still here: the button says Checked and the marker is green"> | <img src="screenshots/03_editor.png" width="200" alt="Editor of a crêperie with its name, cuisine choices and opening hours"> | <img src="screenshots/04_opening_hours.png" width="200" alt="Dialog to choose the working days"> |
+
+| Add a missing place | Say what it is | Brand suggestions while typing | Upload everything at once |
+|:---:|:---:|:---:|:---:|
+| <img src="screenshots/05_add_poi.png" width="200" alt="Map with a red pin and the instruction to drag the map until the pin points at the place"> | <img src="screenshots/06_kind_of_place.png" width="200" alt="Searchable list of kinds of place, such as restaurant, cafe and bakery"> | <img src="screenshots/07_brand_suggestions.png" width="200" alt="Name field with Carref typed in and Carrefour brands suggested below"> | <img src="screenshots/08_upload.png" width="200" alt="Upload dialog with a changeset comment and the list of changed places"> |
+
 ## What it does
 
 - Shows a map of where I am, with the nearby POIs as numbered markers.
@@ -10,7 +24,7 @@ An Android app to keep the shops, restaurants or cafes on
 - Edits opening hours, cuisine, name, and other tags.
 - Suggests tags from the [name-suggestion-index](https://github.com/osmlab/name-suggestion-index) when I type a name.
 - Scans the QR code on a door or table to add a website, menu or social-media link.
-- *Experimental, hidden by default:* uses AI to read the name, website, phone number and opening hours from a photo of a sign, door or menu. The AI runs on the phone if it is modern enough (Gemini Nano); otherwise, or for harder signs, I can use Claude by defining an Anthropic API key in the AI settings (the photo is then sent to Anthropic). To use it, open the menu (settings) and switch on "Show the AI button on a POI".
+- *Experimental:* uses AI to read the name, website, phone number and opening hours from a photo of a sign, door or menu. I tap the AI button next to "Still here", or the sparkle icon in the editor, and choose the first time how photos are read: on the phone, with Gemini Nano if the phone supports it or with text recognition; or, for harder signs, with Claude and my own Anthropic API key (the photo is then sent to Anthropic). The AI button can be hidden in the menu with the switch "Show the AI button on a POI".
 - Adds a missing POI, moves one that is in the wrong place, and removes one that is gone.
 - Stores edits on the phone and uploads them together in a single changeset when I ask.
 - Keeps the GPS running, also in the background, so the position is exact; and, unless I switch it off, records the cell towers and Wi-Fi networks along the way for [BeaconDB](https://beacondb.net) and, with an access token, [OpenCelliD](https://opencellid.org).
