@@ -253,4 +253,15 @@ class NsiTest {
         val after = NsiApply.apply(mapOf("amenity" to "fuel", "shop" to "frozen_food"), null, picard)
         assertEquals("fuel", after["amenity"])
     }
+
+    @Test
+    fun whatOnlyCompletesTheOldTypeGoesWithIt() {
+        val pharmacy = mapOf("amenity" to "pharmacy", "healthcare" to "pharmacy", "name" to "pic")
+        val after = NsiApply.apply(pharmacy, "Pharmacie du Port", item("Picard", "shop/frozen_food"))
+        assertFalse("amenity" in after)
+        assertFalse("healthcare" in after)
+        val bank = NsiApply.apply(pharmacy, "Pharmacie du Port", item("Crédit Agricole", "amenity/bank"))
+        assertEquals("bank", bank["amenity"])
+        assertFalse("healthcare" in bank)
+    }
 }

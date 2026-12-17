@@ -121,4 +121,48 @@ class ObsoleteTagsTest {
         val tags = mapOf("phone_booth" to "yes", "contactless" to "yes", "old_name" to "Omega", "not:addr" to "x")
         assertTrue(ObsoleteTags.find(tags, tags).isEmpty())
     }
+
+    // ---- another kind of place ----
+
+    private val restaurant = mapOf(
+        "amenity" to "restaurant", "cuisine" to "french", "diet:vegan" to "yes", "name" to "Chez Lila",
+        "outdoor_seating" to "yes", "takeaway" to "yes", "toilets:wheelchair" to "yes", "website" to "https://lila.example",
+    )
+
+    @Test
+    fun whatFitsTheOldKindOfPlaceOnlyIsSuspected() {
+        val shop = restaurant - "amenity" + ("shop" to "supermarket")
+        assertEquals(
+            setOf("cuisine", "diet:vegan", "outdoor_seating", "takeaway"),
+            ObsoleteTags.findOfType(restaurant, shop).keys,
+        )
+        val cafe = restaurant + ("amenity" to "cafe")
+        assertTrue("all of it fits a cafe", ObsoleteTags.findOfType(restaurant, cafe).isEmpty())
+        val bar = restaurant + ("amenity" to "bar")
+        assertEquals(setOf("cuisine", "diet:vegan"), ObsoleteTags.findOfType(restaurant, bar).keys)
+    }
+
+    @Test
+    fun tagsNamedAfterTheOldKindAreSuspected() {
+        val old = mapOf("shop" to "clothes", "clothes" to "women", "clothes:sizes" to "L", "clothesline" to "yes")
+        val now = old + ("shop" to "shoes")
+        assertEquals(setOf("clothes", "clothes:sizes"), ObsoleteTags.findOfType(old, now).keys)
+        val fuel = mapOf("amenity" to "fuel", "fuel:diesel" to "yes", "shop" to "convenience", "historic" to "memorial")
+        assertEquals(setOf("fuel:diesel", "shop"), ObsoleteTags.findOfType(fuel, fuel + ("amenity" to "car_wash")).keys)
+    }
+
+    @Test
+    fun whatCameWithTheNewKindIsNotSuspected() {
+        val doctor = mapOf("amenity" to "doctors", "takeaway" to "yes")
+        val now = mapOf("shop" to "supermarket", "takeaway" to "yes")
+        assertEquals(setOf("takeaway"), ObsoleteTags.findOfType(doctor, now).keys)
+        assertTrue(ObsoleteTags.findOfType(doctor, now, vouched = mapOf("takeaway" to "yes")).isEmpty())
+        assertTrue("changed since", ObsoleteTags.findOfType(doctor, now + ("takeaway" to "only")).isEmpty())
+    }
+
+    @Test
+    fun theNameIsSuspectedOnlyWhenAsked() {
+        assertFalse("name" in ObsoleteTags.find(restaurant, restaurant))
+        assertTrue("name" in ObsoleteTags.find(restaurant, restaurant, withName = true))
+    }
 }

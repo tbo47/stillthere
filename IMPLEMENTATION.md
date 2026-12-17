@@ -55,8 +55,10 @@ by dragging the map under a pin ([Adding and moving a POI](#adding-and-moving-a-
 Edits are stored on the phone and uploaded together, in one changeset, when the user asks.
 
 The app is for people who contribute: until an OpenStreetMap account is connected it shows a
-[login screen](#login-screen) and nothing else. Once past it, the data of the place the user is
-at is fetched without asking ([Download](#download)).
+[login screen](#login-screen) and nothing else. Nor can it be used without the GPS: the precise
+location has to be allowed and the phone's location switched on ([The GPS gate](#the-gps-gate)).
+Once past both, the data of the place the user is at is fetched without asking
+([Download](#download)).
 
 Beside the editing, the app keeps the GPS busy – on screen and, until the user stops it, in the
 background – and, unless the user switches that off, records the cell towers and Wi-Fi networks
@@ -138,8 +140,9 @@ File by file:
 | `core/osm/PoiLabel.kt` | Display name and type label derived from tags, with the table of tags that have a wording of their own |
 | `core/osm/TagDiff.kt` | Pending edits as tag differences; the `Poi` type (object + pending changes, what they were based on, pending removal, pending move) and its `position` |
 | `core/osm/EditMerge.kt` | Putting a pending edit onto another version of its object, and what counts as a conflict ([When somebody else changes the same POI](#when-somebody-else-changes-the-same-poi)) |
-| `core/osm/ObsoleteTags.kt` | [A completely different name](#a-completely-different-name): telling it from a corrected one (`NameChange`), and which tags are then suspected (`ObsoleteTags`) |
+| `core/osm/ObsoleteTags.kt` | [A completely different name](#a-completely-different-name): telling it from a corrected one (`NameChange`), and which tags are then, or after a [change of type](#changing-the-kind-of-place), suspected (`ObsoleteTags`) |
 | `core/types/PoiTypes.kt` | The kinds of place offered for a new POI: the list, the common choices, search, a tag typed by hand ([What kind of place](#what-kind-of-place)) |
+| `core/types/TypeChange.kt` | [Changing the kind of place](#changing-the-kind-of-place): exchanging the tags that say what an object is, and telling whether it has become another kind of place |
 | `core/osm/ChangesetComment.kt` | The proposed changeset comment |
 | `core/osm/AutoDownload.kt` | When the data of a place is fetched without the user asking ([Download](#download)) |
 | `core/osm/UploadReminder.kt` | When uploading the pending edits is suggested ([Suggesting the upload](#suggesting-the-upload)) |
@@ -163,6 +166,7 @@ File by file:
 | `data/Uploader.kt` | The upload itself: one changeset, object by object, conflict handling, removals, new objects, moves. No Android import, so it is unit-tested against a fake server |
 | `data/Repository.kt` | Download, nearest POIs, save, add, remove, comparing an edit with the server, starting an upload, loading the brand index, country of a position |
 | `data/LocationSource.kt` | Device position: the best fix of all providers, the satellite fixes on their own, and who is listening |
+| `data/GpsNeed.kt` | What still keeps the app from an exact position: the permission, its precise form, or the phone's switch |
 | `data/survey/SurveySettings.kt` | The settings of the background GPS and the survey (preferences file `survey`) |
 | `data/survey/SurveyCollector.kt` | Asks Android for cell towers and Wi-Fi networks at each satellite fix and turns the answers into scans |
 | `data/survey/SurveyStore.kt` | [The queue](#the-queue) of scans and [the networks of the day](#the-networks-of-the-day), `survey.db` |
@@ -176,8 +180,8 @@ File by file:
 | `ui/MainViewModel.kt` | State of the main screen, all user actions, the placing mode (`Placement`, `MapCamera`, `MapFocus`) |
 | `ui/MainScreen.kt` | Map, its centre lines, buttons, the quick menu of a POI, the status line; the pin and the panel of the placing mode |
 | `ui/MapPane.kt` | The MapLibre view: style, markers, gestures, what it reports about its camera (`MapCallbacks`) |
-| `ui/TypeChooser.kt` | "What is it?" for a POI that is being added |
-| `ui/EditorSession.kt` | State of one open POI editor: tags, position, where a QR scan stands (`ScanState`) |
+| `ui/TypeChooser.kt` | "What is it?" for a POI that is being added or gets another kind of place |
+| `ui/EditorSession.kt` | State of one open POI editor: tags, the last change of type (`TypePick`), why tags are suspected (`ObsoleteReason`), position, where a QR scan stands (`ScanState`) |
 | `ui/EditorScreen.kt` | The POI editor, the delete and discard confirmations |
 | `ui/CuisineEditor.kt` | The cuisine chips and the full cuisine list |
 | `ui/OpeningHoursEditor.kt` | The opening-hours rows and dialogs |
@@ -187,6 +191,7 @@ File by file:
 | `ui/Dialogs.kt` | Upload dialog, menu dialog, `formatDistance` |
 | `ui/ConflictDialog.kt` | The question which of two versions of a POI is right |
 | `ui/LoginScreen.kt` | What shows instead of the map while no account is connected ([Login screen](#login-screen)) |
+| `ui/GpsGate.kt` | The dialog that covers everything until the GPS can be used ([The GPS gate](#the-gps-gate)) |
 | `ui/SurveyUi.kt` | The button in the corner of the map, the explanation shown once, the suggestion, and the "GPS and survey" dialog ([Background GPS and survey](#background-gps-and-survey)) |
 | `tools/build_nsi.py` | Converts name-suggestion-index into the two brand files; run by the build |
 | `app/build.gradle.kts` | Besides the usual: the tasks `fetchNsi`, `fetchBorders` and `generateNsi` that download and convert the brand data |
@@ -236,6 +241,47 @@ instructions in the error colour – the text the menu dialog shows – a text b
 around without logging in"** and, below it, "Nothing can be uploaded from this build." The
 button lets the screen go until the app is closed; it is not remembered. It is there for
 whoever builds the app and has no client id yet, and a build that can log in never offers it.
+
+### The GPS gate
+
+The app cannot be used without the GPS. After the [login screen](#login-screen), never on top of
+it, a dialog covers the main screen for as long as one of these is missing (`GpsNeed`, checked in
+this order, one shown at a time):
+
+| Missing | Title | Text below the common sentence | Button |
+|---|---|---|---|
+| Any location permission (`PERMISSION`) | "Allow the precise location" | – | "Allow": Android's own question again |
+| Only the approximate location is allowed (`PRECISE`) | "Allow the precise location" | "So far you have allowed the approximate location only, which can be more than a kilometre off." | "Allow" |
+| One of these two, and Android no longer asks | "Allow the precise location" | "In the settings that open next, go to Permissions → Location, choose “Allow only while using the app” and switch on “Use precise location”. Then come back here." | "Open the settings": the page of this app (`ACTION_APPLICATION_DETAILS_SETTINGS`) |
+| The location is switched off for the whole phone (`SWITCH`) | "Turn on the GPS" | "The location is switched off on this phone. Switch it on in the settings that open next, then come back here." | "Open the settings": Android's location page (`ACTION_LOCATION_SOURCE_SETTINGS`) |
+
+The common sentence: "Still There is about the places a few steps away from you, so it works only
+when it knows exactly where you are."
+
+- **The first question comes by itself**: when the main screen first shows without the
+  permission, Android's question opens at once, and the dialog only if the answer was not the
+  precise location. While Android's question is open the dialog is hidden.
+- **It cannot be passed.** A tap beside it does nothing. Back leaves the app (it goes to the
+  background), as Back would without the dialog.
+- **It goes by itself** once nothing is missing. That is looked at each time the app comes to
+  the front, and whenever the phone's switch is changed (`MODE_CHANGED_ACTION`), so switching the
+  location on in the quick settings is enough.
+- **It comes back** when the location is switched off while the app is in use. It lies over
+  what was open and closes none of it: an editor with unsaved changes is there again afterwards.
+- The settings open in the app's own task, so Back there leads straight back to the app.
+- **"Android no longer asks"** cannot be queried. It is concluded when a request ends without
+  the permission and `shouldShowRequestPermissionRationale` was false both before and after it:
+  Android says true there only between the first refusal and the second.
+- "Switched on" is the phone's location switch (`LocationManager.isLocationEnabled`). Whether
+  there is a fix already does not matter: indoors the app opens all the same and shows "Waiting
+  for your location…".
+- Until the gate is open nothing of [Background GPS and survey](#background-gps-and-survey)
+  starts or asks. If the location is switched off later, the running service stays and
+  continues when it is back.
+
+The model is Every Door, which shows "Enable GPS" at its start and then opens the same Android
+page. The difference is on purpose: Every Door goes on without the GPS when the user comes back
+without having switched it on, this app does not.
 
 ### Main screen
 
@@ -299,7 +345,7 @@ Moving the map opens it for the POI nearest to its centre (below). It says which
 
 | | |
 |---|---|
-| First line | Number and name (20 sp, semi-bold, line height 25 sp, up to two lines, then cut with "…"; struck through if the POI is closed). It is the line one reads while walking, hence larger than the rest (16 sp). A POI without a name shows its type here instead. The number is the one on the marker. The type ("Restaurant", 16 sp, right-aligned, at most 150 dp wide and two lines) stands at the right end of this line, on the baseline of the name; it is left out when the name already is the type. After it, a small pencil if the POI has changes that are not uploaded yet. Type and pencil are red if its last upload failed. No distance is shown |
+| First line | Number and name (20 sp, semi-bold, line height 25 sp, up to two lines, then cut with "…"; struck through if the POI is closed). It is the line one reads while walking, hence larger than the rest (16 sp). A POI without a name shows its type here instead. The number is the one on the marker. The type ("Restaurant", 16 sp, right-aligned, at most 150 dp wide and two lines) stands at the right end of this line, on the baseline of the name; it is left out when the name already is the type. After it, a small pencil if the POI has changes that are not uploaded yet. Type and pencil are red if its last upload failed. No distance is shown. **A long press on the name copies it** to the clipboard: the name alone, without the number. Android confirms the copy itself (Android 13 and later; the app needs 15), so the app shows no message. A POI without a name copies nothing: its line shows the type. A short tap on the name opens the editor like the rest of the card, and the whole card ripples. Screen readers announce the long press as "Copy name" |
 | Second line | The opening hours with `:00` removed to save space ("Mo-Sa 10-19:30"), or "no opening hours" in red, or "closed" for a closed POI |
 | **"Still here"** | Sets the [check date](#check-dates) to today. The button then says "Checked" with a green mark, and another tap takes the check back. For a closed POI it says "Still closed": what is confirmed is the state on the map. Green and disabled when there is nothing to add: the POI was checked lately, or the user added it |
 | The card itself | **A tap anywhere on it** outside its buttons, or **swiping it up**, opens the [editor](#poi-editor). The menu is still there when the editor closes. A small handle at its top centre (32 × 4 dp, rounded, `onSurfaceVariant` at 40 %) hints at the swipe. Screen readers announce the tap as "Edit details" |
@@ -402,6 +448,10 @@ sparkle icon before it (see [AI icon in the editor](#ai-icon-in-the-editor)). Th
   `#4A3B00` – the colours of the "downloaded more than 3 days ago" line) with "Not edited for 7
   years" and, smaller, "Nobody has confirmed it since. Check the name and the details with
   extra care." It says in words what the yellow ring of the marker meant.
+- **Kind of place** – the type ("Restaurant", for a closed place "Restaurant (closed)") with its
+  main tag under it in small monospace, and a button "Change…", see
+  [Changing the kind of place](#changing-the-kind-of-place). When the tag is not the downloaded
+  one, both are shown: `amenity=restaurant → shop=supermarket`.
 - **Name** – a text field. Typing shows brand suggestions underneath
   (see [Name suggestions](#name-suggestions)). "Done" on the keyboard leaves the field, which
   closes that list. The keyboard starts the name with a capital and leaves the following words
@@ -411,7 +461,7 @@ sparkle icon before it (see [AI icon in the editor](#ai-icon-in-the-editor)). Th
 - Only when the name has become a completely different one: a box "New name, new business?" that
   offers to remove what is left of the previous business, see
   [A completely different name](#a-completely-different-name). "Save" asks the same if the box
-  has not been answered.
+  has not been answered. The same box, in other words, comes after a change of the kind of place.
 - **Cuisine** – only for places that serve food: a row of chips, see [Cuisine](#cuisine).
 - **Opening hours** – see [Opening hours](#opening-hours).
 - **Website and social media** – the links the POI has, and a "Scan QR code" button; see
@@ -631,6 +681,10 @@ The complete value lists are constants at the top of `PoiKind.kt`; copy them as 
 opening hours – stays, ready for whoever maps the next tenant. "It is open again" moves them
 back and removes a `disused=yes` tag if there is one. A POI counts as closed when its main key
 starts with `disused:`.
+
+If the next tenant is there already, "It is open again" is the wrong button: it brings back the old
+kind of place. The text under the buttons of a closed POI therefore ends "If somebody else is in
+there now, use “Change…” at the top." ([Changing the kind of place](#changing-the-kind-of-place)).
 
 ### Labels
 
@@ -939,6 +993,79 @@ the list is answered by the listed type, with the tags that go with it. Any othe
 when its key is one of the POI keys (the first row of the [main-key list](#what-counts-as-a-poi))
 and an object with just that tag would be a POI: `shop=vacant` and `craft=stand_builder` are
 accepted, `amenity=bench` and `highway=bus_stop` are not.
+
+### Changing the kind of place
+
+For the restaurant that became a supermarket, and for the cafe that was mapped as a bar. "Change…"
+at the top of the editor opens the type chooser described above, over the editor; back leads to
+the editor with nothing changed. It is there for every POI, also one that is being added.
+
+**The object stays.** Its history, position, outline and address belong to the premises. Deleting
+it and adding another would lose them, and an outline cannot be deleted at all.
+
+**What is exchanged** – `TypeChange.apply(tags, type)`:
+
+1. The main tag goes, and the new type's tags take its place in the list.
+2. So do the keys that only complete the old type: those any listed type with that main tag has
+   as [tags that go with it](#what-kind-of-place) (`healthcare` for `amenity=pharmacy`,
+   `social_facility` and `social_facility:for` for `amenity=social_facility`, …), whatever their
+   value.
+3. A closed place is open again: every POI key under `disused:` goes, and `disused=yes`.
+4. A second kind of place on the object (`amenity=cafe` + `shop=books`) stays, except when it comes
+   before the new one in the [main-key list](#what-counts-as-a-poi) and is a POI by itself: the
+   object would go on being shown as that. `historic=*` and `building=*` are never touched.
+
+**A brand** picked in the chooser also says what kind of place it is. The type is exchanged as
+above, then the entry is applied as in [Applying a suggestion](#applying-a-suggestion). Two
+differences: the old name is not protected by the entry's `p` patterns when it is
+[completely different](#a-completely-different-name) from the brand's (they are meant for "Renault
+Dupont"), and the question "Use “Five Guys”?" lists only what is overwritten besides the kind of
+place and the name. If that is nothing, it is not asked.
+
+**Another answer starts from before the last one** (`EditorSession.tagsBeforeTypePick`). Whoever
+taps "Carrefour" by mistake and then "Bakery" gets a bakery with the old name, not one called
+Carrefour; what they did in the editor in between is kept. Picking the old kind of place again
+restores the POI. For a new POI "the last answer" is the one it was created with.
+
+**What the old business leaves behind** is for the user to decide, in the box and the dialog of
+[A completely different name](#a-completely-different-name): all rows ticked, "Keep all" / "Remove
+N tags", and the dialog at "Save" if the box has not been answered. The app cannot know whether
+another business has moved in or the map was wrong; "Keep all" is the answer for the second.
+
+The box comes when `TypeChange.isAnotherType(when the editor was opened, now)` is true, however the
+type was changed: with "Change…", with a brand picked while typing a name, or under "All tags".
+These are *not* another type: closing and reopening, a value in place of `yes` or of the deprecated
+`shop=organic` under the same key, a value more or less in a `;`-separated list, a second kind of
+place beside the first.
+
+| Situation (`ObsoleteReason`) | Title and text | Suspected |
+|---|---|---|
+| `OTHER_TYPE` – the name is unchanged, missing, or was added to a POI without one | "New kind of place, new business?" / "“Restaurant” became “Supermarket”. If another business has moved in, these tags are about the old one. If it is the same business, keep them. Remove:" | The tags of the business, its `name` if it is the downloaded one, and those of the old type |
+| `OTHER_NAME` – the name has become a completely different one too | As for the name alone | The tags of the business and those of the old type |
+| `SAME_BUSINESS` – the name was corrected or extended, or the brand of that name picked; and every POI the user added | "Left over from before?" / "“Restaurant” became “Supermarket”. These tags probably no longer fit. Remove:" | Those of the old type |
+
+*The tags of the business* are those of the name question, with its conditions. *The tags of the old
+type* (`ObsoleteTags.findOfType`) are, if their value is the same as before the change and did not
+come with the new type or brand:
+
+- keys named after the old value, with everything below them: `clothes=women` on `shop=clothes`,
+  `fuel:diesel` on `amenity=fuel`;
+- a second kind of place, but not `historic`;
+- `healthcare:speciality`, `dispensing`, `ref:FR:FINESS`, `religion`, `denomination`, `sport`,
+  `service`, `trade`, `second_hand`, `self_service`, `rooms`, `beds`;
+- unless the new type serves food or drink (the `amenity` values of "menu" in
+  [Links and QR codes](#links-and-qr-codes)): `takeaway`, `delivery`, `drive_through`,
+  `reservation`, `outdoor_seating`, `indoor_seating`, `bar`, `brewery`, `microbrewery`,
+  `website:menu`;
+- unless the new type has a [cuisine](#cuisine): `cuisine`, `diet`.
+
+Changing the type after the box was answered asks again; the rows the user had unticked stay
+unticked. The cuisine chips are chosen anew for the new type, and a cuisine that a new POI got
+from its name goes when the type has none.
+
+The tags of both versions, and nothing else, are what is uploaded; conflicts need no rule of their
+own, since the main tags, name and brand are
+[decided together](#when-somebody-else-changes-the-same-poi) already.
 
 ### Moving
 
@@ -1671,7 +1798,10 @@ Each suggestion is shown as the name, and below it the type and the main tags it
 2. `brand` and `brand:*` tags that the entry does not set are leftovers of the previous brand
    and are removed.
 3. If the entry is filed under a different key than the object's main key, and the object does
-   not carry the entry's key, the old main tag is removed (a `shop` that became a restaurant).
+   not carry the entry's key, the old main tag is removed (a `shop` that became a restaurant),
+   and with it what only completes it (`healthcare=pharmacy`), as in
+   [Changing the kind of place](#changing-the-kind-of-place). With the same key but another value
+   only the latter goes here; the main tag itself is replaced in step 4.
    This is only done when the old main key is one of the first-row POI keys.
 4. Every tag of the entry is set – except keys matching one of the entry's `p` patterns when
    the object already has a value for them.
@@ -2172,7 +2302,9 @@ accept the move.
 **The proposed comment** (`core/osm/ChangesetComment.kt`) counts the edited POIs by what
 happened to them, and names them in this order: *added* (POIs the user added), *confirmed* (only
 check dates changed), *updated* (everything else, naming the up to four most frequently changed
-keys; a new position counts as the key `position`), *moved* (the position changed and nothing
+keys; a new position counts as the key `position`), *changed the type* (another kind of place by
+`TypeChange.isAnotherType`, also when the old one had closed; a single one is spelled out: "changed
+the type of 1 POI (amenity=restaurant → shop=supermarket)"), *moved* (the position changed and nothing
 else, check dates aside), *marked as closed* / *as open again* (the main key moved into or out
 of `disused:`), *removed* (pending removals). Example: "Added 1 POI; confirmed 4 POIs; updated
 2 POIs (opening_hours, position); moved 1 POI; marked 1 POI as closed; removed 1 POI that no
@@ -2335,9 +2467,11 @@ Besides the best fix of all providers (`location`, which the map and the list us
 publishes the fixes of the GPS provider alone, as they come (`satellite`). The survey takes
 its positions from there.
 
-Fine and coarse location are requested when the
-main screen shows for the first time – after the [login screen](#login-screen), not on top of
-it; without permission the app still works by dragging the map.
+Fine and coarse location are requested together (Android demands that) when the main screen
+shows for the first time. Without the precise location, or with the phone's location switched
+off, the app stays shut: see [The GPS gate](#the-gps-gate). With the approximate location alone
+the source does not listen at all: updates asked for then would stay approximate even after the
+precise location is allowed.
 
 ## Background GPS and survey
 
@@ -2849,12 +2983,13 @@ system property `nsi.assets`), so it has to be started through Gradle, as Androi
 
 | File | Covers |
 |---|---|
-| `core/osm/PoiRulesTest.kt` | POI rules, main key, closed/open toggle, marking as gone, check dates (each of the three limits to the day, the end of a month, structures, the stored choice), which POIs are pointed out as long untouched (the limit to the day, the rounding of years, the user's own tick, no timestamp), labels and the tags with a wording of their own, the names of social facilities, tag differences, changeset comment (also for added and moved POIs); a new node and its ids, what can be moved, where a moved POI is, comparing and rounding positions |
+| `core/osm/PoiRulesTest.kt` | POI rules, main key, closed/open toggle, marking as gone, check dates (each of the three limits to the day, the end of a month, structures, the stored choice), which POIs are pointed out as long untouched (the limit to the day, the rounding of years, the user's own tick, no timestamp), labels and the tags with a wording of their own, the names of social facilities, tag differences, changeset comment (also for added and moved POIs and for another kind of place); a new node and its ids, what can be moved, where a moved POI is, comparing and rounding positions |
 | `core/osm/EditMergeTest.kt` | A pending edit on another version of its object: different tags, the same change, conflicts with changed and removed tags, both answers and what comes after them, a conflict that outlives another version or ends by itself, check dates, open and closed as one tag, name, brand and main tag as one question, saving on an old copy, a tick during a conflict, removals and moves |
-| `core/osm/ObsoleteTagsTest.kt` | Which names are completely different and which are corrected, shortened or extended; which tags are suspected, which stay (premises, changed by the user, said by the new brand, an address under `contact:`, the start date of a building) |
+| `core/osm/ObsoleteTagsTest.kt` | Which names are completely different and which are corrected, shortened or extended; which tags are suspected, which stay (premises, changed by the user, said by the new brand, an address under `contact:`, the start date of a building); after a change of type: what fits the old one only, keys named after it, the name only when asked |
 | `core/osm/AutoDownloadTest.kt` | When a place without fresh data is downloaded unasked: not while busy or before login, the position while following the device, the zoom while browsing, the 200 m around a failed download |
 | `core/osm/UploadReminderTest.kt` | When uploading is suggested: 50 and 51 pending edits, two hours to the millisecond, nothing pending, a clock that was set back |
 | `core/types/PoiTypesTest.kt` | Every listed type gives an object the app lists, with its own key as main key and the label the rest of the app shows; no type twice; the common choices; the tags that go with a type; the types for elderly people and what their shared main tag stands for; search by label, value and synonym, its ranking, accents and punctuation, the limit; which typed tags are accepted and which are not |
+| `core/types/TypeChangeTest.kt` | Exchanging the type: what else stays, the tags that go with the old type, a closed place, a second kind of place, the old type again; what counts as another type and what does not |
 | `core/hours/OpeningHoursTest.kt` | Parsing, formatting, round trips, raw rules, closing time, suggested days |
 | `core/hours/DayNamesTest.kt` | Day names of each language into `Mo`…`Su`, dots and accents, English left alone, the same abbreviation read in the language of the text, the cleaned value parsing |
 | `core/cuisine/CuisineTest.kt` | Where the chooser applies, reading and writing the tag, toggling, labels, hand-typed values, suggestions per kind of place and country, search ranking and synonyms; every value in the suggestion lists and the country map is checked to be a listed value |
@@ -2865,11 +3000,12 @@ system property `nsi.assets`), so it has to be started through Gradle, as Androi
 | `data/OsmApiTest.kt` | The HTTP client against a local fake server: request paths, headers and bodies of download, upload, creation and `DELETE`, the question whether a way uses a node, the split on "too many nodes", how 401 / 409 / 410 are understood |
 | `data/UploaderTest.kt` | A whole upload against a fake server and an in-memory store: a tag edit, a newer version that is merged, a tag both have changed, an edit that waits for an answer (among others and alone), an edit the server already has, one refused object among others, a refused login; deleting a node, marking a way and a member node as gone (never `DELETE`), the fallback after 412, a removal that is dropped after 409 on either path, an object already deleted, nothing pending; a new POI created and stored under the server's id, a refused creation (also with 404) that stays pending; a move with and without tag changes, a node that turns out to be part of a way (with tag changes and alone), a node known to be a member, a move redone after a conflict, a move the server already has, a moved node that is gone |
 | `core/survey/SurveyRulesTest.kt` | Which fix may give a scan its position (accuracy, age, 0/0); which cells are kept, per radio, with the numbers Android uses for "unknown", optional values out of range, age, doubles; which access points are kept (hidden, `_nomap`, `_optout`, address forms, age); when a scan is due and kept (distance, interval, the throttled interval); counting days of use, when the suggestion is first due and when it returns (thirty days of use after each showing, never while the limit is off); the stored JSON read back, with unreadable entries |
+| `data/GpsNeedTest.kt` | What the [GPS gate](#the-gps-gate) asks for, and in which order |
 | `core/survey/SurveyFormatsTest.kt` | The BeaconDB body, field by field (position with and without the optional values, cells of each radio, a 5G cell id beyond 32 bits, access points, names with quotes and accents, an opted-out network that got into the queue), and BeaconDB's answers; the OpenCelliD file line by line for GSM, UMTS, LTE and NR, the number of fields, empty optional values, the device name cut and quoted, and every answer of OpenCelliD's upload address |
 | `data/survey/SurveyUploaderTest.kt` | Whole uploads against a fake server that plays both databases, with an in-memory queue: no token, a token (the multipart parts), batches of 100, BeaconDB down while OpenCelliD works and the next run, a refused token and its correction, a token removed, a refused batch that does not block, no connection, a failing server asked once only, scans with nothing sendable, an empty queue |
 | `SurveyNotificationTest.kt` | The text of the service's notification: the number of networks first, one and many, zero, no number before it is known or while Wi-Fi networks are not recorded |
 | `ui/SurveyStatusLinesTest.kt` | The defaults of the survey (recording on, any connection, no token, nothing before the explanation is answered), the answers to its question (left as it stands, no, yes after the settings were changed) and the status lines of the "GPS and survey" dialog: nothing before anything was recorded, what waits and what was sent, waiting for Wi-Fi with "Wi-Fi only", a refused token as a problem, an emulator |
-| `ui/EditorSessionTest.kt` | The question about the previous business's tags from typing to answer: removing the ticked ones, keeping all, the old name typed back, another name of the same brand, a picked brand, a new name saved earlier |
+| `ui/EditorSessionTest.kt` | The question about the previous business's tags from typing to answer: removing the ticked ones, keeping all, the old name typed back, another name of the same brand, a picked brand, a new name saved earlier. The same after a change of type, by the chooser and by hand: another business, a correction, a new name after it, a confirmed name, no name, a closed place, a brand with and without something to overwrite, a wrong pick taken back, the cuisine chips, a POI that is being added |
 | `data/QrDecoderTest.kt` | Generated pictures: a code anywhere in the frame, turned, with a long address with accents, light on dark, at low contrast; a picture without a code |
 | `data/LinkResolverTest.kt` | Against a local fake server: `HEAD` only, the chain in order with relative and absolute `Location`, a circle, the limit of 4, targets that are no web address, errors, an unreachable server; and `https` first for a plain `http` address (asked once, fallback, redirect to `http`, explicit port) |
 
@@ -2885,7 +3021,9 @@ was removed. The rules behind it are unchanged, and the quick menu shows the sam
 - download, markers, a closed POI shown greyed out;
 - the quick menu: opening it, moving it to another marker, "Still here" (button and marker turn
   green, the upload badge counts up) and taking that back, "Still closed" for a closed POI,
-  opening the editor (then a button, since 2026-12-16 a tap or swipe on the card) and the menu still there after it; closing it with a tap beside the markers, with
+  opening the editor (then a button, since 2026-12-16 a tap or swipe on the card) and the menu still there after it;
+  a long press on the name putting it on the clipboard (2026-12-17; Android's clipboard preview
+  showed "Le Drapeau") while a short tap on it still opens the editor; closing it with a tap beside the markers, with
   system back and by walking away; staying open as number 13 after a walk of 35 m; its yellow
   border; the message with "Undo" above it after removing a POI; in the dark theme, with the
   font at 130 %, and in landscape;
@@ -3096,6 +3234,16 @@ eight. "La Renommée" extended to "La Renommée Paris" – no box; then "Pizza H
 list – six tags offered, the new brand's and the `contact:` address not among them; back from the
 dialog to the editor, and "Remove 6 tags" in the box. Nothing was uploaded.
 
+Another kind of place, on the emulator with downloaded POIs of central Paris: the restaurant "La
+Perla" made a supermarket – ten tags offered, level, wheelchair and toilets tags not among them;
+all removed, then "Change…" again and the brand "Carrefour City" – convenience store with name and
+brand, the removed tags stayed away; the stored edit, the changeset comment, and no question when
+the POI was opened again. A pharmacy made an optician and saved without an answer – the dialog,
+"Keep all", and an edit that only changes `amenity`, `healthcare` and `shop`. A closed restaurant
+without a name made a bakery – open, no box. Back from the chooser. A POI being added: restaurant
+with "Italian" ticked → supermarket → the brand "Five Guys", with its question about the cuisine.
+Nothing was uploaded.
+
 **Not yet verified: the survey on a real phone, and a real upload.** An emulator has one
 invented cell and one invented network and never sends, so everything about real radios is
 untried: several cells and SIMs, neighbouring cells without identity, 5G on a real modem, a
@@ -3129,6 +3277,27 @@ uploaded.
 
 Not tried on a device: a conflict that only the upload finds (covered by `UploaderTest`), and the
 answer of a comparison arriving while its POI is open in the editor.
+
+[The GPS gate](#the-gps-gate), on a read-only emulator (API level 37, 2026-12-17), starting with no
+permission and the location switched off:
+
+- "Don't allow", then "Allow" in the dialog: Android asks again; "Approximate": the dialog says
+  so, and "Allow" opens Android's question about changing to precise; after that the dialog asks
+  for the switch;
+- "Open the settings" opens Android's location page; Back without switching it on, a tap beside
+  the dialog, and leaving and reopening the app all end at the dialog again; with the switch on,
+  Back leads to the app, the explanation of the background GPS comes next, and the position is
+  right;
+- the location switched off with a changed name in the editor: the dialog comes at once, also
+  after turning the phone; with the location back on the dialog goes without a tap and the
+  changed name is still there;
+- the permission refused twice: the next "Allow" changes the dialog to the way through the
+  app's settings, and so does a new start of the app; allowing it there and going back opens the
+  app;
+- the login screen shows without the dialog while the location is off.
+
+On a phone with Google Play services, Google's own warning "No location access" may lie over the
+dialog for a moment after the location is switched off.
 
 **Not yet verified: logging in and uploading for real – including a real deletion, creation and
 move.** That needs an OAuth client id and an OSM account. The requests and the decisions around
@@ -3186,9 +3355,16 @@ Deliberate limits of this first version:
   there is questioned only when the POI's name is exactly that of another brand of its kind
   (see [A brand the tags do not name](#a-brand-the-tags-do-not-name)).
 - The question about the previous business's tags ([A completely different
-  name](#a-completely-different-name)) depends on the name alone. A changed kind of place under
-  the same name does not trigger it, nor does a new name on a POI that had none. Removing cannot
-  be undone in the editor, except by leaving it with "Discard".
+  name](#a-completely-different-name)) depends on the name and the kind of place alone. A name on
+  a POI that had none does not trigger it by itself, nor does another subtype under the same main
+  tag (a nursing home that became another social facility). Removing cannot be undone in the
+  editor, except by leaving it with "Discard".
+- The kind of place is changed in the editor only; the quick menu has no shortcut for "something
+  else is here now".
+- An object with `historic=*` or another main key that is no POI by itself is listed only while
+  its POI key comes first in the [main-key list](#what-counts-as-a-poi). Made an office,
+  healthcare or leisure place, it disappears from the map of the app after the upload. The tags
+  are right; the rule for what is listed is older than the change of type.
 - The brand data is as new as the APK, not newer: the app does not fetch name-suggestion-index
   itself. And the build takes the tip of NSI's main branch, not a release, so two builds of the
   same source on different days differ, and the build needs Python 3
@@ -3213,6 +3389,10 @@ Deliberate limits of this first version:
   a question.
 - No use without an account: a build that can log in has no way past the login screen, not
   even to look at the map.
+- No use without the GPS either, not even to look at the map or to upload what waits. A phone on
+  which the location cannot be switched on (forbidden by an employer, for instance) cannot use
+  the app. A device without a satellite receiver can: the gate asks for the location switch, not
+  for the receiver.
 - The background GPS runs until the user stops it. It does not notice that the phone has been
   lying on a table for an hour, and it does not stop at a low battery; the notification is the
   reminder. It also does not start by itself after a restart of the phone or after Android
@@ -3258,6 +3438,7 @@ Loose ends:
 | SharedPreferences `app` | UserDefaults | |
 | Custom Tab + intent filter | `ASWebAuthenticationSession` with callback scheme `stillthere` | It handles the redirect itself; register the scheme in Info.plist |
 | LocationManager | Core Location (`CLLocationManager`, when-in-use permission) | `desiredAccuracy = kCLLocationAccuracyBest`, `distanceFilter = kCLDistanceFilterNone`, for the same reason as the high-accuracy request here |
+| The GPS gate: `isLocationEnabled`, `MODE_CHANGED_ACTION`, the two settings pages | `CLLocationManager.locationServicesEnabled()` (not on the main thread), `authorizationStatus` and `accuracyAuthorization == .fullAccuracy`, all looked at again in `locationManagerDidChangeAuthorization` | Only the app's own settings page can be opened (`UIApplication.openSettingsURLString`); there is no public address for the system's Location Services page, so the dialog has to describe the way there. iOS asks once only: after a refusal always show the way through the settings. Apple's review may object to an app that does nothing without the location: check the guidelines first |
 | `SurveyService`, a foreground service of the type location | The background mode "Location updates" (`UIBackgroundModes: location`), `allowsBackgroundLocationUpdates = true`, `pausesLocationUpdatesAutomatically = false`, `showsBackgroundLocationIndicator = true`; from iOS 17 a `CLBackgroundActivitySession` | With the when-in-use permission this works as long as the updates were started while the app was on screen – the same condition as on Android. The blue indicator in the status bar takes the place of the notification; there is no "Stop" in it, so the corner button is the only switch |
 | Recording cell towers and Wi-Fi networks (`SurveyCollector`, `core/survey/`, `data/survey/`) | **Nothing.** iOS has no public way to list the Wi-Fi networks in range or to read a cell's identity (`NEHotspotNetwork.fetchCurrent` gives the connected network only, and Core Telephony no cell identity) | Leave out both switches, the token field, the explanation's second half, the suggestion and the queue. What remains of this feature on iOS is the background GPS and its button |
 | Custom Tab on `<web base>/user/new` ("Create an account") | `SFSafariViewController`, or the same `ASWebAuthenticationSession` as the login | OpenStreetMap's login form has a "Sign Up" tab, so the login session alone already lets a newcomer register |
@@ -3313,7 +3494,9 @@ Things that cost time on Android and will have equivalents:
   comparison in the background may have stored another one. And keep the reading, changing and
   writing of an edit in one step (the app uses a mutex), but never hold it during a request.
 - Ask for the location permission when the map first shows, not at launch: on a first start
-  the login screen comes first, and two questions at once are one too many.
+  the login screen comes first, and two questions at once are one too many. The
+  [GPS gate](#the-gps-gate) comes after the login for the same reason, and before the explanation
+  of the background GPS.
 - A position request that does not say "best accuracy" lets the system save power by leaving
   the satellites alone. On Android the request needed an explicit quality before the fused
   provider used GPS (see [Location](#location)); check on a device, outdoors, that the reported
@@ -3647,3 +3830,30 @@ Still There is licensed under Apache-2.0, see [LICENSE](LICENSE).
   No new tests; checked on the emulator: a tap on the name and a swipe up (also one starting on
   "Still here") open the editor, a 70 px drag up or a drag down do not, neither moves the map,
   "Still here" still checks and unchecks, and the layout sideways.
+- **2026-12-17** – A long press on the name in the quick menu copies the name (without its
+  number) to the clipboard; Android shows its own confirmation. Nothing is copied for a POI
+  without a name. See [Main screen](#main-screen). Changed: `PoiMenu` and `PoiMenuText` in
+  `ui/MainScreen.kt` – the name's `combinedClickable` shares the card's `MutableInteractionSource`,
+  so a tap on the name still opens the editor and ripples the whole card. iOS: a
+  `.onLongPressGesture` (or a `.contextMenu` with "Copy") on the name setting
+  `UIPasteboard.general.string`; iOS shows no confirmation of its own, so a short message or
+  haptic is needed there. No new tests; checked on the emulator.
+- **2026-12-17** – The GPS is a condition for using the app. After the login, a dialog that
+  cannot be passed asks for the precise location permission and, if the phone's location is
+  switched off, opens Android's location settings; it comes back when the location is switched
+  off during use. Before, the app could be used without either by dragging the map. See
+  [The GPS gate](#the-gps-gate). New: `data/GpsNeed.kt`, `ui/GpsGate.kt`, `GpsNeedTest`.
+  `LocationSource.hasPermission` became `missing`, and the source listens only with the precise
+  location allowed. Unit tests pass; checked on the emulator.
+- **2026-12-17** – The kind of place can be changed. The editor shows the type and its tag at the
+  top with a button "Change…" that opens the type chooser; types, brands and typed tags work as
+  for a new POI. The object stays, the type's tags are exchanged, a closed place opens again, and
+  the box about the previous business's tags now also comes after a change of type, with the name
+  and what only fits the old type among its rows. A wrong pick is taken back by the next one. See
+  [Changing the kind of place](#changing-the-kind-of-place). New: `core/types/TypeChange.kt`,
+  `ObsoleteTags.findOfType`, `EditorSession.changeType`, `TypePick`, `ObsoleteReason`;
+  `PendingSuggestion` holds the `NsiItem`; `TypeChooser` has `onPickBrand` and `backDescription`.
+  The changeset comment says "changed the type of 1 POI (… → …)"; a closed place with a new tenant
+  used to count as "open again". Fixed: a brand picked while typing a name left
+  `healthcare=pharmacy` on what was no pharmacy any more. Tests: 338 → 367 (`TypeChangeTest`, more
+  in `ObsoleteTagsTest`, `EditorSessionTest`, `PoiRulesTest`, `NsiTest`). Checked on the emulator.

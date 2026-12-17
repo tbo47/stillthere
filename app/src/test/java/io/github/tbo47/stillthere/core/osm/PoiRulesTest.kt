@@ -429,4 +429,27 @@ class PoiRulesTest {
             ),
         )
     }
+
+    @Test
+    fun commentNamesAnotherKindOfPlace() {
+        val today = mapOf<String, String?>("check_date" to "2026-12-17")
+        val supermarket = poi(1, mapOf("amenity" to "restaurant"), today + mapOf("amenity" to null, "shop" to "supermarket"))
+        assertEquals(
+            "Changed the type of 1 POI (amenity=restaurant → shop=supermarket)",
+            ChangesetComment.generate(listOf(supermarket)),
+        )
+        // It had closed: not the old place open again.
+        val bank = poi(2, mapOf("disused:shop" to "books"), today + mapOf("disused:shop" to null, "amenity" to "bank"))
+        assertEquals(
+            "Changed the type of 1 POI (shop=books → amenity=bank)",
+            ChangesetComment.generate(listOf(bank)),
+        )
+        val closed = poi(3, mapOf("shop" to "toys"), today + mapOf("shop" to null, "disused:shop" to "toys"))
+        val reopened = poi(4, mapOf("disused:shop" to "toys"), today + mapOf("shop" to "toys", "disused:shop" to null))
+        val exact = poi(5, mapOf("shop" to "yes"), today + ("shop" to "toys"))
+        assertEquals(
+            "Updated 1 POI (shop); changed the type of 2 POIs; marked 1 POI as closed; marked 1 POI as open again",
+            ChangesetComment.generate(listOf(supermarket, bank, closed, reopened, exact)),
+        )
+    }
 }

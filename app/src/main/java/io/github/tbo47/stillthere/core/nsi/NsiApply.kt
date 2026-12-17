@@ -1,6 +1,7 @@
 package io.github.tbo47.stillthere.core.nsi
 
 import io.github.tbo47.stillthere.core.osm.PoiKind
+import io.github.tbo47.stillthere.core.types.TypeChange
 
 /** One existing tag that picking a suggestion would overwrite ([after] set) or remove (null). */
 data class TagReplacement(val key: String, val before: String, val after: String?)
@@ -19,7 +20,8 @@ object NsiApply {
      * - `brand` / `brand:*` tags the suggestion does not have are leftovers of a previous brand
      *   and are removed;
      * - if the suggestion is filed under another key than the object's current type (a shop that
-     *   became a restaurant), the old type tag is removed;
+     *   became a restaurant), the old type tag is removed, and with it what only completes it
+     *   (`healthcare=pharmacy` beside `amenity=pharmacy`), as [TypeChange] does;
      * - if the suggestion has no `name`, whatever was typed to find it is discarded and the
      *   object keeps the name it had.
      *
@@ -39,9 +41,12 @@ object NsiApply {
         result.keys.removeAll { (it == "brand" || it.startsWith("brand:")) && it !in suggested }
 
         val oldMain = PoiKind.mainKey(result)
-        val changesType = oldMain != null && oldMain != item.key && item.key !in result
-        if (changesType && PoiKind.clearPrefix(oldMain!!) in PoiKind.AMENITY_MAIN_KEYS) {
-            result.remove(oldMain)
+        val withoutType = TypeChange.withoutType(result).keys.toSet()
+        if (item.key !in result) {
+            result.keys.retainAll(withoutType)
+        } else if (oldMain == item.key && result[oldMain] != item.value) {
+            // The main tag itself is replaced below, unless the entry asks to preserve it.
+            result.keys.retainAll(withoutType + oldMain)
         }
 
         for ((k, v) in suggested) {

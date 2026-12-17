@@ -3,6 +3,9 @@ package io.github.tbo47.stillthere.ui
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -79,7 +82,7 @@ import io.github.tbo47.stillthere.ui.theme.NoticeText
 import java.time.LocalDate
 
 /**
- * Editor for one POI: name with brand suggestions, cuisine (for places that serve food),
+ * Editor for one POI: kind of place, name with brand suggestions, cuisine (for places that serve food),
  * opening hours, links (also from a scanned QR code), position, open/closed state and, for
  * everything else, the raw tags. Nothing is stored before [onSave] or [onDelete].
  *
@@ -113,6 +116,7 @@ fun EditorScreen(
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmObsolete by remember { mutableStateOf(false) }
     var nameFocused by remember { mutableStateOf(false) }
+    var choosingType by remember { mutableStateOf(false) }
     var tagDialog by remember { mutableStateOf<TagDialogState?>(null) }
     val tags = session.tags
     val disused = PoiKind.isDisused(tags)
@@ -177,6 +181,7 @@ fun EditorScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
                 CheckDate.untouchedYears(session.poi, today, freshFor)?.let { UntouchedNotice(it) }
+                TypePart(session, onChange = { focusManager.clearFocus(); choosingType = true })
                 NameField(session, onFocus = { nameFocused = it })
                 // Not while the list of brands for what is being typed is open: that list is
                 // the quicker way to the same tags.
@@ -243,7 +248,8 @@ fun EditorScreen(
                     }
                     if (disused) {
                         Text(
-                            "Marked as closed: the premises stay on the map as disused, ready for the next tenant.",
+                            "Marked as closed: the premises stay on the map as disused, ready for the next tenant. " +
+                                "If somebody else is in there now, use “Change…” at the top.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 4.dp),
@@ -291,6 +297,16 @@ fun EditorScreen(
             }
         }
 
+        AnimatedVisibility(visible = choosingType, enter = fadeIn(), exit = fadeOut()) {
+            TypeChooser(
+                nsi = session.nsi,
+                onPick = { choosingType = false; session.changeType(it) },
+                onBack = { choosingType = false },
+                onPickBrand = { choosingType = false; session.changeType(it) },
+                backDescription = "Back without changing it",
+            )
+        }
+
         // Over everything, and only while scanning: the camera is not kept running otherwise.
         if (session.scan == ScanState.Camera) {
             QrScannerScreen(onResult = onScanned, onClose = session::endScan)
@@ -310,7 +326,7 @@ fun EditorScreen(
     session.pendingSuggestion?.let { pending ->
         AlertDialog(
             onDismissRequest = session::dismissPendingSuggestion,
-            title = { Text("Use “${pending.suggestion.item.displayName}”?") },
+            title = { Text("Use “${pending.item.displayName}”?") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text("This replaces tags the object already has:")
@@ -630,6 +646,34 @@ private fun BrandReplacementDialog(match: BrandMatch, withSpelling: Boolean, onD
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
+
+/** What kind of place it is, with the tag that says so, and the way to another one. */
+@Composable
+private fun TypePart(session: EditorSession, onChange: () -> Unit) {
+    val tags = session.tags
+    val tag = mainTag(tags).orEmpty()
+    // A new POI was nothing else before.
+    val before = mainTag(session.poi.element.tags)?.takeIf { it != tag }
+    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                PoiLabel.type(tags) + if (PoiKind.isDisused(tags)) " (closed)" else "",
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                if (before == null) tag else "$before → $tag",
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        OutlinedButton(onClick = onChange) { Text("Change…") }
+    }
+}
+
+/** The main tag as it is on the object: `disused:shop=books` for a closed bookshop. */
+private fun mainTag(tags: Map<String, String>): String? = PoiKind.mainKey(tags)?.let { "$it=${tags.getValue(it)}" }
 
 /** Says in words what the yellow border of the marker meant. */
 @Composable

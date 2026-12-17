@@ -45,12 +45,12 @@ class LocationSource(private val context: Context) {
 
     private val listener = LocationListener { fix -> offer(fix, live = true) }
 
-    val hasPermission: Boolean
-        get() = FINE in grantedPermissions() || COARSE in grantedPermissions()
+    /** What keeps the app from an exact position right now, null when nothing does. */
+    val missing: GpsNeed?
+        get() = GpsNeed.of(isGranted(FINE), isGranted(COARSE), manager.isLocationEnabled)
 
-    private fun grantedPermissions(): List<String> = listOf(FINE, COARSE).filter {
-        ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
-    }
+    private fun isGranted(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
     /** The screen is visible. Called again once the permission is given, which starts the updates. */
     fun start() = hold(SCREEN)
@@ -73,9 +73,12 @@ class LocationSource(private val context: Context) {
         started = false
     }
 
-    @SuppressLint("MissingPermission") // checked through hasPermission; a refusal is caught below
+    @SuppressLint("MissingPermission") // checked through isGranted; a refusal is caught below
     private fun listen() {
-        if (started || !hasPermission) return
+        // Not with the approximate position alone: the app does not open with it, and updates asked
+        // for then would stay approximate even once the precise position is allowed. With the
+        // phone's location switched off they may be asked for: they begin when it is switched on.
+        if (started || !isGranted(FINE)) return
         // The old way of asking (interval and distance only) counts as "low power" for every
         // provider but GPS, and a fused provider then leaves the satellites alone.
         val request = LocationRequest.Builder(INTERVAL_MS)
@@ -94,7 +97,7 @@ class LocationSource(private val context: Context) {
                 manager.requestLocationUpdates(provider, request, context.mainExecutor, listener)
                 started = true
             } catch (_: SecurityException) {
-                // e.g. the GPS provider when only approximate location was granted
+                // the permission was withdrawn this very moment
             } catch (_: IllegalArgumentException) {
                 // provider disappeared
             }

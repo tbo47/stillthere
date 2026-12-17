@@ -1,5 +1,6 @@
 package io.github.tbo47.stillthere.ui
 
+import android.content.ClipData
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -7,6 +8,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,6 +49,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -53,6 +57,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -63,6 +68,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -78,6 +85,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 import io.github.tbo47.stillthere.R
 import io.github.tbo47.stillthere.core.hours.OpeningHours
 import io.github.tbo47.stillthere.core.osm.CheckDate
@@ -576,6 +584,8 @@ private fun PoiMenu(
     val canOpen by rememberUpdatedState(enabled)
     // How far the card follows the finger up, in pixels (≤ 0); back to 0 when the finger lifts.
     var lift by remember { mutableFloatStateOf(0f) }
+    // Shared with the name, which takes its own taps for the long press: the card ripples either way.
+    val press = remember { MutableInteractionSource() }
 
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -591,7 +601,13 @@ private fun PoiMenu(
         // take their own taps; a vertical drag that starts on one still swipes the card.
         Column(
             Modifier
-                .clickable(enabled = enabled, onClickLabel = "Edit details", onClick = onMore)
+                .clickable(
+                    interactionSource = press,
+                    indication = ripple(),
+                    enabled = enabled,
+                    onClickLabel = "Edit details",
+                    onClick = onMore,
+                )
                 .pointerInput(Unit) {
                     val threshold = SwipeUpDistance.toPx()
                     var dragged = 0f
@@ -620,7 +636,7 @@ private fun PoiMenu(
             )
             BoxWithConstraints(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)) {
                 val wide = maxWidth >= WideMenu
-                val text: @Composable (Modifier) -> Unit = { PoiMenuText(number, nearby, disused, onDecide, it) }
+                val text: @Composable (Modifier) -> Unit = { PoiMenuText(number, nearby, disused, enabled, press, onMore, onDecide, it) }
                 val buttons: @Composable (Modifier) -> Unit = {
                     PoiMenuButtons(
                         disused = disused,
@@ -650,19 +666,25 @@ private fun PoiMenu(
 
 /**
  * What the quick menu says about its POI: the name with the type at the right end of its line,
- * then the opening hours.
+ * then the opening hours. A long press on the name copies it; a tap opens the editor, as anywhere
+ * on the card ([press] is the card's, so that the card ripples).
  */
 @Composable
 private fun PoiMenuText(
     number: Int,
     nearby: NearbyPoi,
     disused: Boolean,
+    enabled: Boolean,
+    press: MutableInteractionSource,
+    onMore: () -> Unit,
     onDecide: () -> Unit,
     modifier: Modifier,
 ) {
     val poi = nearby.poi
     val tags = poi.tags
     val name = PoiLabel.name(tags)
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
     val hours = tags[OpeningHours.KEY]
     val lineColor = if (poi.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
     Column(modifier) {
@@ -676,7 +698,19 @@ private fun PoiMenuText(
                 textDecoration = if (disused) TextDecoration.LineThrough else null,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).alignByBaseline(),
+                modifier = Modifier
+                    .weight(1f)
+                    .alignByBaseline()
+                    .combinedClickable(
+                        interactionSource = press,
+                        indication = null,
+                        onClick = { if (enabled) onMore() },
+                        onClickLabel = "Edit details",
+                        // Only a real name: without one the line shows the type. Android (13 and
+                        // later, so always here) confirms the copy itself.
+                        onLongClick = name?.let { { scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Name", it))) } } },
+                        onLongClickLabel = "Copy name",
+                    ),
             )
             // A POI without a name already shows its type as the name.
             if (name != null) {

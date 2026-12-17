@@ -30,6 +30,7 @@ import io.github.tbo47.stillthere.core.osm.Poi
 import io.github.tbo47.stillthere.core.osm.PoiLabel
 import io.github.tbo47.stillthere.core.osm.TagDiff
 import io.github.tbo47.stillthere.data.AreaStatus
+import io.github.tbo47.stillthere.data.GpsNeed
 import io.github.tbo47.stillthere.data.NearbyPoi
 import io.github.tbo47.stillthere.data.OsmApiException
 import io.github.tbo47.stillthere.data.ai.AiMethod
@@ -189,7 +190,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     val savedZoom: Double get() = app.prefs.getFloat(PREF_ZOOM, DEFAULT_ZOOM.toFloat()).toDouble()
 
     val isLoginConfigured: Boolean get() = app.auth.isConfigured
-    val hasLocationPermission: Boolean get() = app.location.hasPermission
+    val gpsMissing: GpsNeed? get() = app.location.missing
 
     private var refreshJob: Job? = null
 

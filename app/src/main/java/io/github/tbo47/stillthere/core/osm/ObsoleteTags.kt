@@ -1,11 +1,13 @@
 package io.github.tbo47.stillthere.core.osm
 
+import io.github.tbo47.stillthere.core.cuisine.Cuisine
+import io.github.tbo47.stillthere.core.links.Links
 import io.github.tbo47.stillthere.core.nsi.NsiText
 
 /**
- * What to suspect once a POI has got a completely different name: most likely another business
- * has moved in, and the opening hours, website or Wikidata id on the object are still the old
- * one's. Nothing is removed without the user's OK.
+ * What to suspect once a POI has got a completely different name or has become another kind of
+ * place: most likely another business has moved in, and the opening hours, website or Wikidata
+ * id on the object are still the old one's. Nothing is removed without the user's OK.
  */
 object ObsoleteTags {
 
@@ -30,6 +32,18 @@ object ObsoleteTags {
         "image", "wikimedia_commons", "mapillary", "panoramax",
     )
 
+    /** Only make sense for some kinds of place, whatever the business is called. */
+    private val TYPE_FAMILIES = listOf(
+        "healthcare:speciality", "dispensing", "ref:FR:FINESS", "religion", "denomination", "sport",
+        "service", "trade", "second_hand", "self_service", "rooms", "beds",
+    )
+
+    /** The same for places that serve food or drink; of no use where nobody does. */
+    private val SERVING_FAMILIES = listOf(
+        "takeaway", "delivery", "drive_through", "reservation", "outdoor_seating", "indoor_seating",
+        "bar", "brewery", "microbrewery", "website:menu",
+    )
+
     /** `contact:street` and so on: some mappers write the address this way, and it stays. */
     private val ADDRESS_PARTS = setOf(
         "housenumber", "housename", "street", "place", "postcode", "city", "suburb", "district",
@@ -43,14 +57,55 @@ object ObsoleteTags {
      * @param downloaded the tags the object has on the server
      * @param current    its tags as edited so far
      * @param vouched    tags known to be right for the new business, from the brand the user picked
+     * @param withName   whether `name` is suspected too: the kind of place has changed, and
+     *                   nobody has said that it is still called the same
      */
     fun find(
         downloaded: Map<String, String>,
         current: Map<String, String>,
         vouched: Map<String, String> = emptyMap(),
+        withName: Boolean = false,
     ): Map<String, String> = current.filter { (key, value) ->
-        describesBusiness(key, current) && downloaded[key] == value && vouched[key] != value
+        (describesBusiness(key, current) || withName && key == "name") &&
+            downloaded[key] == value && vouched[key] != value
     }
+
+    /**
+     * The tags to suggest for removal because the object has become another kind of place, even
+     * if it is still the same business: the cuisine of what is now a supermarket, `fuel:diesel`
+     * where no fuel is sold, a second kind of place beside the first.
+     *
+     * @param old     the tags that say what the old kind of place was
+     * @param current the tags now
+     * @param vouched tags that came with the new kind of place
+     * @param before  the tags right before the change; only what is still the same is suspected
+     */
+    fun findOfType(
+        old: Map<String, String>,
+        current: Map<String, String>,
+        vouched: Map<String, String> = emptyMap(),
+        before: Map<String, String> = old,
+    ): Map<String, String> {
+        val main = PoiKind.mainKey(current) ?: return emptyMap()
+        val oldMain = PoiKind.mainKey(old) ?: return emptyMap()
+        val oldValues = old.getValue(oldMain).split(';').map { it.trim() }.filter { it.isNotEmpty() }
+        val serves = PoiKind.clearPrefix(main) == "amenity" && current[main] in Links.MENU_AMENITIES
+        // `clothes=women` goes with shop=clothes, `fuel:diesel` with amenity=fuel.
+        val families = TYPE_FAMILIES + oldValues +
+            (if (serves) emptyList() else SERVING_FAMILIES) +
+            (if (Cuisine.appliesTo(current)) emptyList() else listOf(Cuisine.KEY, "diet"))
+        return current.filter { (key, value) ->
+            key != main && before[key] == value && vouched[key] != value &&
+                (isIn(key, families) || isSecondKind(key, value))
+        }
+    }
+
+    /** `shop=books` on a cafe. What is historic stays so, whoever moves in. */
+    private fun isSecondKind(key: String, value: String): Boolean =
+        key in PoiKind.AMENITY_MAIN_KEYS && key != "historic" && PoiKind.isPoi(mapOf(key to value))
+
+    private fun isIn(key: String, families: List<String>): Boolean =
+        families.any { key == it || key.startsWith("$it:") }
 
     private fun describesBusiness(key: String, tags: Map<String, String>): Boolean = when {
         // On a building it is the year the building is from.
@@ -58,7 +113,7 @@ object ObsoleteTags {
         key.startsWith("contact:") && key.removePrefix("contact:") in ADDRESS_PARTS -> false
         // The old name in other languages; `name` itself is the new one.
         key.startsWith("name:") -> true
-        else -> FAMILIES.any { key == it || key.startsWith("$it:") }
+        else -> isIn(key, FAMILIES)
     }
 }
 

@@ -1,15 +1,12 @@
 package io.github.tbo47.stillthere
 
-import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.animation.AnimatedVisibility
@@ -47,6 +44,7 @@ import io.github.tbo47.stillthere.ui.AiSettingsDialog
 import io.github.tbo47.stillthere.ui.ConflictDialog
 import io.github.tbo47.stillthere.ui.EditorScreen
 import io.github.tbo47.stillthere.ui.EditorSession
+import io.github.tbo47.stillthere.ui.GpsGateDialog
 import io.github.tbo47.stillthere.ui.LoginScreen
 import io.github.tbo47.stillthere.ui.MainScreen
 import io.github.tbo47.stillthere.ui.MainViewModel
@@ -54,6 +52,7 @@ import io.github.tbo47.stillthere.ui.MenuDialog
 import io.github.tbo47.stillthere.ui.SurveyHost
 import io.github.tbo47.stillthere.ui.TypeChooser
 import io.github.tbo47.stillthere.ui.UploadDialog
+import io.github.tbo47.stillthere.ui.rememberGpsGate
 import io.github.tbo47.stillthere.ui.theme.StillTherePOISurveyTheme
 import kotlinx.coroutines.flow.collectLatest
 
@@ -120,27 +119,24 @@ private fun App(viewModel: MainViewModel, webBase: String) {
     // Without an OpenStreetMap account there is nothing to do here: the login screen comes first.
     val needsLogin = state.userName == null && !viewModel.lookingAround
 
-    // Ask for the location once, when the map first shows; without it the map still works by
-    // dragging. Not on top of the login screen: one question at a time.
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions(),
-    ) { viewModel.startLocation() }
+    // Nor without the GPS. Not on top of the login screen: one question at a time.
+    val gpsGate = rememberGpsGate(
+        active = !needsLogin,
+        check = { viewModel.gpsMissing },
+        onOpen = viewModel::startLocation,
+    )
     LaunchedEffect(needsLogin) {
         if (needsLogin) {
             // Logged out from the menu, or the server refused the login during an upload.
             showMenu = false
             showUpload = false
-        } else if (!viewModel.hasLocationPermission) {
-            permissionLauncher.launch(
-                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
-            )
         }
     }
     // Position updates only while the app is on screen.
     LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.startLocation() }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.stopLocation() }
     // The GPS in the background and the survey: started here, and here its two questions are asked.
-    SurveyHost(active = !needsLogin)
+    SurveyHost(active = !needsLogin && gpsGate.need == null)
 
     val aiPrefs by viewModel.aiPrefs.collectAsStateWithLifecycle()
 
@@ -227,6 +223,8 @@ private fun App(viewModel: MainViewModel, webBase: String) {
     viewModel.decision?.let {
         ConflictDialog(it.poi, onChoose = viewModel::resolveConflict, onDismiss = viewModel::postponeDecision)
     }
+    // Over everything, and without closing any of it: with the GPS back on, the work goes on where it was.
+    if (!needsLogin) GpsGateDialog(gpsGate)
 }
 
 @Composable

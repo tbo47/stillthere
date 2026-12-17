@@ -46,11 +46,15 @@ import io.github.tbo47.stillthere.core.types.PoiTypes
 private const val BRAND_LIMIT = 8
 
 /**
- * "What is it?" for a POI that is being added: a few common kinds of place to tap, every other
- * kind by search, and brands by name. [onPick] gets the tags the new POI starts with.
+ * "What is it?" for a POI that is being added or has become another kind of place: a few common
+ * kinds to tap, every other kind by search, and brands by name. [onPick] gets the tags of the
+ * kind of place.
  *
- * @param nsi the brand names valid where the POI goes; null while they load, and then a search
+ * @param nsi the brand names valid where the POI is; null while they load, and then a search
  *            finds types only
+ * @param onPickBrand gets a brand that was tapped; by default the tags it gives a new POI go to
+ *                    [onPick]
+ * @param backDescription where the back arrow leads, for screen readers
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,6 +62,8 @@ fun TypeChooser(
     nsi: NsiIndex?,
     onPick: (Map<String, String>) -> Unit,
     onBack: () -> Unit,
+    onPickBrand: (NsiItem) -> Unit = { onPick(NsiApply.apply(emptyMap(), null, it)) },
+    backDescription: String = "Back to the map",
 ) {
     var query by remember { mutableStateOf("") }
     BackHandler(onBack = onBack)
@@ -76,7 +82,7 @@ fun TypeChooser(
                 title = { Text("What is it?") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to the map")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = backDescription)
                     }
                 },
             )
@@ -115,7 +121,7 @@ fun TypeChooser(
                     if (brands.isNotEmpty()) {
                         item(key = "h-brands") { Header("Brands") }
                         items(brands) { brand ->
-                            BrandRow(brand) { onPick(NsiApply.apply(emptyMap(), null, brand)) }
+                            BrandRow(brand) { onPickBrand(brand) }
                         }
                     }
                     if (types.isEmpty() && brands.isEmpty() && typed == null) {

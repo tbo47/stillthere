@@ -25,16 +25,31 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.tbo47.stillthere.core.osm.PoiLabel
 
-private const val TITLE = "New name, new business?"
+private fun title(session: EditorSession): String = when (session.obsoleteReason) {
+    ObsoleteReason.OTHER_TYPE -> "New kind of place, new business?"
+    ObsoleteReason.SAME_BUSINESS -> "Left over from before?"
+    else -> "New name, new business?"
+}
 
-private fun explanation(session: EditorSession): String =
-    "“${session.poi.tags["name"].orEmpty()}” became “${session.name}”. " +
-        "These tags are from before and probably no longer true. Remove:"
+private fun explanation(session: EditorSession): String {
+    val before = session.poi.tags
+    val types = "“${PoiLabel.type(before)}” became “${PoiLabel.type(session.tags)}”. "
+    return when (session.obsoleteReason) {
+        ObsoleteReason.OTHER_TYPE -> types +
+            "If another business has moved in, these tags are about the old one. " +
+            "If it is the same business, keep them. Remove:"
+        ObsoleteReason.SAME_BUSINESS -> types + "These tags probably no longer fit. Remove:"
+        else -> "“${before["name"].orEmpty()}” became “${session.name}”. " +
+            "These tags are from before and probably no longer true. Remove:"
+    }
+}
 
 /**
- * The name has become a completely different one: offers to remove what the object says about
- * the business that was there before. See [EditorSession.obsoleteTags].
+ * The name has become a completely different one, or the POI another kind of place: offers to
+ * remove what the object says about the business that was there before. See
+ * [EditorSession.obsoleteTags].
  */
 @Composable
 fun ObsoleteTagsBox(session: EditorSession) {
@@ -45,7 +60,7 @@ fun ObsoleteTagsBox(session: EditorSession) {
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
     ) {
         Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 8.dp)) {
-            Text(TITLE, style = MaterialTheme.typography.titleSmall)
+            Text(title(session), style = MaterialTheme.typography.titleSmall)
             Text(
                 explanation(session),
                 style = MaterialTheme.typography.bodySmall,
@@ -73,7 +88,7 @@ fun ObsoleteTagsBox(session: EditorSession) {
 fun ObsoleteTagsDialog(session: EditorSession, onDismiss: () -> Unit, onAnswered: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(TITLE) },
+        title = { Text(title(session)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(explanation(session), modifier = Modifier.padding(bottom = 8.dp))
