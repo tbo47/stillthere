@@ -172,7 +172,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
         _messages.tryEmit(UiMessage(text, long = true))
     }
 
-    /** A sentence for the snackbar from outside the view model: the recording button. */
+    /** A sentence for the snackbar from outside the view model: the background-GPS button. */
     fun showMessage(text: String) = say(text)
 
     /** The open POI editor, or null when the main screen is showing. */

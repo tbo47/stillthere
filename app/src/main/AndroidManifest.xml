@@ -7,6 +7,10 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- Only for scanning the QR code of a shop's website or menu; asked for at the first scan. -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- The background GPS: a foreground service of the type "location", with its notification. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- The survey: asking for a Wi-Fi scan and reading its result. Cell towers need no permission
          beyond the precise location. -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -64,6 +68,12 @@
                     android:scheme="stillthere" />
             </intent-filter>
         </activity>
+
+        <!-- Keeps the GPS running when the app is not on screen, and records the survey. -->
+        <service
+            android:name=".SurveyService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
     </application>
 
 </manifest>

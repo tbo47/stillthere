@@ -1,7 +1,9 @@
 package io.github.tbo47.stillthere.data.survey
 
+import android.Manifest
 import android.content.Context
-import android.location.Location
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -10,9 +12,10 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import androidx.core.content.ContextCompat
+import io.github.tbo47.stillthere.SurveyService
 import io.github.tbo47.stillthere.core.survey.Report
 import io.github.tbo47.stillthere.core.survey.SendOutcome
-import io.github.tbo47.stillthere.core.survey.WifiSeen
 import io.github.tbo47.stillthere.data.AppInfo
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -20,10 +23,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -35,22 +34,18 @@ import java.time.LocalDate
  * @property waiting    scans in the queue
  * @property beaconDb   how the last upload to BeaconDB ended, null when there was none since the app started
  * @property openCellId the same for OpenCelliD
- * @property wifiToday  how many different Wi-Fi networks were recorded today
  */
 data class SurveyStatus(
     val waiting: Int = 0,
     val beaconDb: SendOutcome? = null,
     val openCellId: SendOutcome? = null,
-    val wifiToday: Int = 0,
 )
 
 /**
- * The survey as the rest of the app sees it: the settings, recording while the app is on
- * screen, the queue of scans and sending it.
- *
- * @param satellite the fixes of the satellite receiver, which come only while the app is on screen
+ * The background GPS and the survey as the rest of the app sees them: the settings, whether
+ * the service runs, starting and stopping it, the queue of scans and sending it.
  */
-class SurveyController(private val context: Context, http: OkHttpClient, satellite: StateFlow<Location?>) {
+class SurveyController(private val context: Context, http: OkHttpClient) {
     val settings = SurveySettings(context)
     private val store = SurveyStore(context)
     private val uploader = SurveyUploader(http, store, AppInfo.createdBy, "${Build.MANUFACTURER} ${Build.MODEL}")
@@ -64,11 +59,16 @@ class SurveyController(private val context: Context, http: OkHttpClient, satelli
     /** One at a time: the queue is written and sent from here only. */
     private val io = Dispatchers.IO.limitedParallelism(1)
 
-    /** The app is on screen, and nothing lies over it that has to be settled first. */
-    private val visible = MutableStateFlow(false)
+    private val _running = MutableStateFlow(false)
+    /** True while the background service runs. */
+    val running: StateFlow<Boolean> = _running
 
     private val _status = MutableStateFlow(SurveyStatus())
     val status: StateFlow<SurveyStatus> = _status
+
+    private val _wifiToday = MutableStateFlow<Int?>(null)
+    /** How many different Wi-Fi networks were recorded today, for the notification; null until it has been read. */
+    val wifiToday: StateFlow<Int?> = _wifiToday
 
     private var lastUploadAt: Long? = null
 
@@ -94,20 +94,6 @@ class SurveyController(private val context: Context, http: OkHttpClient, satelli
         } catch (error: RuntimeException) {
             // Without the answer the phone counts as not on Wi-Fi: "Wi-Fi only" then sends nothing.
             Log.w("Survey", "connection state", error)
-        }
-        scope.launch {
-            val collector = SurveyCollector(context, ::record)
-            combine(visible, settings.state) { onScreen, prefs ->
-                if (onScreen && prefs.recording) prefs.wifi to prefs.cells else null
-            }.distinctUntilChanged().collectLatest { kinds ->
-                val (wifi, cells) = kinds ?: return@collectLatest
-                collector.start(wifi, cells)
-                try {
-                    satellite.filterNotNull().collect(collector::onFix)
-                } finally {
-                    collector.stop()
-                }
-            }
         }
     }
 
@@ -136,6 +122,18 @@ class SurveyController(private val context: Context, http: OkHttpClient, satelli
         Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish" ||
             Build.PRODUCT.startsWith("sdk_") || Build.FINGERPRINT.startsWith("generic")
 
+    /**
+     * The service needs the precise position: with the approximate one alone there is no
+     * satellite fix, and Android hands out neither Wi-Fi networks nor cell towers.
+     */
+    val canRun: Boolean
+        get() = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+
+    val hasNotificationPermission: Boolean
+        get() = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+
     /** Whether Android limits how often an app may scan for Wi-Fi networks (a developer option). */
     val wifiThrottled: Boolean
         get() = try {
@@ -153,36 +151,68 @@ class SurveyController(private val context: Context, http: OkHttpClient, satelli
     val developerOptionsOn: Boolean
         get() = Settings.Global.getInt(context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) != 0
 
-    // ---- recording -------------------------------------------------------------------------
+    // ---- the service -----------------------------------------------------------------------
 
-    /** The app has been started (not merely brought back to the front): a pause is over. */
+    /**
+     * The app has been started (not merely brought back to the front): the background GPS is
+     * wanted again, even if it was switched off last time. It begins once the app is on screen
+     * ([appVisible]), and not before the explanation has been answered.
+     */
     fun appStarted() {
-        settings.update { it.copy(paused = false) }
+        settings.update { it.copy(background = true) }
     }
 
     /**
-     * The app has come on screen: the day counts as a day of use, recording goes on if it is
-     * wanted, and what waits is sent.
+     * The app has come on screen: the day counts as a day of use, the service is started if it
+     * is wanted, and what waits is sent. Only from here and from [start] is the service ever
+     * started, because Android lets an app begin using the position in the background only
+     * while it is on screen.
      */
     fun appVisible(today: LocalDate = LocalDate.now()) {
         settings.update { it.copy(useDays = it.useDays.on(today)) }
-        visible.value = true
+        ensureRunning()
         uploadIfDue()
     }
 
-    /** The app has left the screen, and with that nothing more is recorded. */
-    fun appHidden() {
-        visible.value = false
+    /**
+     * Starts the service if the user wants it and it can run. Before the explanation of the
+     * survey has been answered it does not start: one thing at a time.
+     */
+    fun ensureRunning() {
+        val prefs = settings.value
+        if (prefs.background && prefs.introSeen && canRun) launchService()
     }
 
-    /** The button on the map: no recording until it is tapped again or the app is next started. */
-    fun pause() {
-        settings.update { it.copy(paused = true) }
+    /** The switch: on. False when the precise position is not allowed. */
+    fun start(): Boolean {
+        if (!canRun) return false
+        settings.update { it.copy(background = true) }
+        return launchService()
+    }
+
+    /** The switch: off. It stays off until it is switched on again or the app is next started. */
+    fun stop() {
+        settings.update { it.copy(background = false) }
+        context.stopService(Intent(context, SurveyService::class.java))
+    }
+
+    private fun launchService(): Boolean = try {
+        ContextCompat.startForegroundService(context, Intent(context, SurveyService::class.java))
+        true
+    } catch (_: RuntimeException) {
+        // Android refuses when the app is not on screen after all (ForegroundServiceStartNotAllowedException).
+        false
+    }
+
+    internal fun serviceStarted() {
+        _running.value = true
+        refreshStatus()
+        refreshWifiToday()
+    }
+
+    internal fun serviceStopped() {
+        _running.value = false
         uploadIfDue(force = true)
-    }
-
-    fun resume() {
-        settings.update { it.copy(paused = false) }
     }
 
     // ---- the queue -------------------------------------------------------------------------
@@ -191,28 +221,26 @@ class SurveyController(private val context: Context, http: OkHttpClient, satelli
     fun record(report: Report) {
         scope.launch(io) {
             store.add(report)
-            refresh(report.wifi)
+            _status.update { it.copy(waiting = store.count()) }
+            if (report.wifi.isNotEmpty()) _wifiToday.value = store.wifiSeenOn(LocalDate.now(), report.wifi)
         }
         uploadIfDue()
     }
 
-    /** Counts again what waits and what was seen today: when the settings are opened. */
-    fun refreshStatus() {
-        scope.launch(io) { refresh() }
+    /** Counts the networks of today again: when the service starts, and when the date changes. */
+    fun refreshWifiToday() {
+        scope.launch(io) { _wifiToday.value = store.wifiSeenOn(LocalDate.now()) }
     }
 
-    /** @param seen networks that have just been recorded and count for today */
-    private fun refresh(seen: List<WifiSeen> = emptyList()) {
-        val waiting = store.count()
-        val wifiToday = store.wifiSeenOn(LocalDate.now(), seen)
-        _status.update { it.copy(waiting = waiting, wifiToday = wifiToday) }
+    fun refreshStatus() {
+        scope.launch(io) { _status.update { it.copy(waiting = store.count()) } }
     }
 
     /**
      * Sends the queue, at most every [UPLOAD_INTERVAL_MS] unless [force]d. Nothing is scheduled:
-     * it is tried when a scan is stored, when the app comes on screen, when the recording is
-     * paused, when the phone comes onto Wi-Fi and when the user uploads to OpenStreetMap, and what
-     * could not be sent waits for the next of these.
+     * it is tried when a scan is stored, when the app comes on screen, when the service stops,
+     * when the phone comes onto Wi-Fi and when the user uploads to OpenStreetMap, and what could
+     * not be sent waits for the next of these.
      * With "Wi-Fi only" it is not even tried while the phone is on the mobile network.
      */
     fun uploadIfDue(force: Boolean = false) {

@@ -60,8 +60,8 @@ class AppContainer(context: Context) {
     /** Follows the link of a scanned QR code to where it leads. */
     val links = LinkResolver(http)
     val location = LocationSource(context)
-    /** The recording of cell towers and Wi-Fi networks while the app is on screen. */
-    val survey = SurveyController(context, http, location.satellite)
+    /** The background GPS and the recording of cell towers and Wi-Fi networks. */
+    val survey = SurveyController(context, http)
     val aiSettings = AiSettings(context)
     fun createAiExtractor(): PoiAiExtractor = PoiAiExtractor(http)
     val prefs = context.getSharedPreferences("app", Context.MODE_PRIVATE)

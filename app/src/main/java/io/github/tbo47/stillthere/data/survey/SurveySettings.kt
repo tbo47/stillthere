@@ -7,9 +7,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * What the user has chosen about the survey, and what the app remembers about it.
+ * What the user has chosen about the background GPS and the survey, and what the app remembers
+ * about it.
  *
- * @property paused                nothing is recorded until the app is next started
+ * @property background            keep the GPS running when the app is not on screen
  * @property wifi                  record Wi-Fi networks
  * @property cells                 record cell towers
  * @property wifiOnly              send scans only while the phone is on Wi-Fi
@@ -24,7 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
  * asks for it, with a switch that is on to begin with; until it is answered nothing runs.
  */
 data class SurveyPrefs(
-    val paused: Boolean = false,
+    val background: Boolean = true,
     val wifi: Boolean = true,
     val cells: Boolean = true,
     val wifiOnly: Boolean = false,
@@ -34,11 +35,7 @@ data class SurveyPrefs(
     val throttleHintDay: Int = 0,
     val sent: Long = 0,
 ) {
-    /** Something is to be recorded, now or after a pause. */
-    val wanted: Boolean get() = wifi || cells
-
-    /** Recording goes on whenever the app is on screen: asked for, wanted and not paused. */
-    val recording: Boolean get() = introSeen && wanted && !paused
+    val recording: Boolean get() = wifi || cells
 
     /**
      * The question of the explanation was answered. A no switches both kinds of recording off. A
@@ -47,7 +44,7 @@ data class SurveyPrefs(
      */
     fun introAnswered(send: Boolean): SurveyPrefs = when {
         !send -> copy(introSeen = true, wifi = false, cells = false)
-        wanted -> copy(introSeen = true)
+        recording -> copy(introSeen = true)
         else -> copy(introSeen = true, wifi = true, cells = true)
     }
 }
@@ -66,7 +63,7 @@ class SurveySettings(context: Context) {
         val next = change(_state.value)
         if (next == _state.value) return
         prefs.edit {
-            putBoolean(PAUSED, next.paused)
+            putBoolean(BACKGROUND, next.background)
             putBoolean(WIFI, next.wifi)
             putBoolean(CELLS, next.cells)
             putBoolean(WIFI_ONLY, next.wifiOnly)
@@ -81,7 +78,7 @@ class SurveySettings(context: Context) {
     }
 
     private fun read() = SurveyPrefs(
-        paused = prefs.getBoolean(PAUSED, false),
+        background = prefs.getBoolean(BACKGROUND, true),
         wifi = prefs.getBoolean(WIFI, true),
         cells = prefs.getBoolean(CELLS, true),
         wifiOnly = prefs.getBoolean(WIFI_ONLY, false),
@@ -93,7 +90,7 @@ class SurveySettings(context: Context) {
     )
 
     private companion object {
-        const val PAUSED = "paused"
+        const val BACKGROUND = "background"
         const val WIFI = "wifi"
         const val CELLS = "cells"
         const val WIFI_ONLY = "wifi_only"
