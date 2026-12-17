@@ -16,3 +16,4 @@ local.properties
 
 # What the build downloads to make the brand data: name-suggestion-index and country borders
 /tools/cache
+app/release/*.apk

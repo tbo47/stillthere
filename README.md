@@ -31,7 +31,7 @@ before it is saved.
 - *Experimental:* uses AI to read the name, website, phone number and opening hours from a photo of a sign, door or menu. I tap the AI button next to "Still here", or the sparkle icon in the editor, and choose the first time how photos are read: on the phone, with Gemini Nano if the phone supports it or with text recognition; or, for harder signs, with Claude and my own Anthropic API key (the photo is then sent to Anthropic). The AI button can be hidden in the menu with the switch "Show the AI button on a POI".
 - Adds a missing POI, moves one that is in the wrong place, and removes one that is gone.
 - Stores edits on the phone and uploads them together in a single changeset when I ask.
-- Keeps the GPS running, also in the background, so the position is exact; and, unless I switch it off, records the cell towers and Wi-Fi networks along the way for [BeaconDB](https://beacondb.net) and, with an access token, [OpenCelliD](https://opencellid.org).
+- Unless I switch it off, records the cell towers and Wi-Fi networks along the way, while the app is on screen, for [BeaconDB](https://beacondb.net) and, with an access token, [OpenCelliD](https://opencellid.org).
 
 It only edits tags, adds nodes, moves free-standing nodes and removes POIs. It never changes the shape of a way or a relation.
 

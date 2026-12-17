@@ -65,7 +65,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         // A cold start through the login redirect; a recreated activity must not replay it.
         if (savedInstanceState == null) handleLoginRedirect(intent)
-        // Every start turns the background GPS back on; switched off, it stays off only until then.
+        // Every start ends a pause of the recording.
         if (savedInstanceState == null) (application as StillThereApp).container.survey.appStarted()
         val webBase = (application as StillThereApp).container.server.webBase
         setContent {
@@ -121,10 +121,10 @@ private fun App(viewModel: MainViewModel, webBase: String) {
         check = { viewModel.gpsMissing },
         onOpen = viewModel::startLocation,
     )
-    // Position updates only while the app is on screen.
+    // The GPS runs only while the app is on screen.
     LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.startLocation() }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.stopLocation() }
-    // The GPS in the background and the survey: started here, and here its two questions are asked.
+    // The survey, also only while the app is on screen: started here, and here its two questions are asked.
     SurveyHost(active = gpsGate.need == null)
 
     val aiPrefs by viewModel.aiPrefs.collectAsStateWithLifecycle()

@@ -26,7 +26,7 @@ Contents:
 [OpenStreetMap login](#openstreetmap-login) ·
 [Map](#map) ·
 [Location](#location) ·
-[Background GPS and survey](#background-gps-and-survey) ·
+[Survey](#survey) ·
 [Tests](#tests) ·
 [What has been verified](#what-has-been-verified) ·
 [Not done](#not-done) ·
@@ -60,10 +60,9 @@ GPS, though: the precise location has to be allowed and the phone's location swi
 ([The GPS gate](#the-gps-gate)). Once past that, the data of the place the user is at is fetched without asking
 ([Download](#download)).
 
-Beside the editing, the app keeps the GPS busy – on screen and, until the user stops it, in the
-background – and, unless the user switches that off, records the cell towers and Wi-Fi networks
-along the way for two public location databases, BeaconDB and (with an access token) OpenCelliD
-([Background GPS and survey](#background-gps-and-survey)).
+Beside the editing, and unless the user switches that off, the app records the cell towers and
+Wi-Fi networks along the way for two public location databases, BeaconDB and (with an access
+token) OpenCelliD ([Survey](#survey)). Like the GPS, that runs only while the app is on screen.
 
 The app edits tags, adds POIs as nodes, moves nodes that nothing else is attached to, and removes
 POIs that are gone. It never changes the shape of a way or a relation (see [Not done](#not-done)).
@@ -165,17 +164,16 @@ File by file:
 | `data/PoiStore.kt` | SQLite database |
 | `data/Uploader.kt` | The upload itself: one changeset, object by object, conflict handling, removals, new objects, moves. No Android import, so it is unit-tested against a fake server |
 | `data/Repository.kt` | Download, nearest POIs, save, add, remove, comparing an edit with the server, starting an upload, loading the brand index, country of a position |
-| `data/LocationSource.kt` | Device position: the best fix of all providers, the satellite fixes on their own, and who is listening |
+| `data/LocationSource.kt` | Device position: the best fix of all providers, and the satellite fixes on their own |
 | `data/GpsNeed.kt` | What still keeps the app from an exact position: the permission, its precise form, or the phone's switch |
-| `data/survey/SurveySettings.kt` | The settings of the background GPS and the survey (preferences file `survey`) |
+| `data/survey/SurveySettings.kt` | The settings of the survey (preferences file `survey`) |
 | `data/survey/SurveyCollector.kt` | Asks Android for cell towers and Wi-Fi networks at each satellite fix and turns the answers into scans |
 | `data/survey/SurveyStore.kt` | [The queue](#the-queue) of scans and [the networks of the day](#the-networks-of-the-day), `survey.db` |
 | `data/survey/SurveyUploader.kt` | [Sending](#sending) the queue to BeaconDB and OpenCelliD. No Android import, so it is unit-tested against a fake server |
-| `data/survey/SurveyController.kt` | What the rest of the app talks to: starting and stopping the service, storing a scan, deciding when to send, the status |
+| `data/survey/SurveyController.kt` | What the rest of the app talks to: recording while the app is on screen, the pause, storing a scan, deciding when to send, the status |
 | `data/QrDecoder.kt` | Finds a QR code in a greyscale picture (ZXing with the app's settings). No Android import |
 | `data/LinkResolver.kt` | Follows the redirects of a link with `HEAD` requests. No Android import |
 | `StillThereApp.kt` | Application class; creates the objects above once (`AppContainer`) |
-| `SurveyService.kt` | [The service](#the-service) that keeps the GPS running off screen, and its notification |
 | `MainActivity.kt` | The only activity: login redirect, the main screen with the editor as an overlay, permissions |
 | `ui/MainViewModel.kt` | State of the main screen, all user actions, the placing mode (`Placement`, `MapCamera`, `MapFocus`) |
 | `ui/MainScreen.kt` | Map, its centre lines, buttons, the quick menu of a POI, the status line; the pin and the panel of the placing mode |
@@ -191,7 +189,7 @@ File by file:
 | `ui/Dialogs.kt` | Upload dialog, menu dialog, the login offer they share (`LoginOffer`), `formatDistance` |
 | `ui/ConflictDialog.kt` | The question which of two versions of a POI is right |
 | `ui/GpsGate.kt` | The dialog that covers everything until the GPS can be used ([The GPS gate](#the-gps-gate)) |
-| `ui/SurveyUi.kt` | The button in the corner of the map, the explanation shown once, the suggestion, and the "GPS and survey" dialog ([Background GPS and survey](#background-gps-and-survey)) |
+| `ui/SurveyUi.kt` | The button in the corner of the map, the explanation shown once, the suggestion, and the "Cell towers and Wi-Fi" dialog ([Survey](#survey)) |
 | `tools/build_nsi.py` | Converts name-suggestion-index into the two brand files; run by the build |
 | `app/build.gradle.kts` | Besides the usual: the tasks `fetchNsi`, `fetchBorders` and `generateNsi` that download and convert the brand data |
 
@@ -273,9 +271,8 @@ when it knows exactly where you are."
 - "Switched on" is the phone's location switch (`LocationManager.isLocationEnabled`). Whether
   there is a fix already does not matter: indoors the app opens all the same and shows "Waiting
   for your location…".
-- Until the gate is open nothing of [Background GPS and survey](#background-gps-and-survey)
-  starts or asks. If the location is switched off later, the running service stays and
-  continues when it is back.
+- Until the gate is open the [survey](#survey) neither records nor asks. If the location is
+  switched off later, recording stops and goes on when it is back.
 
 The model is Every Door, which shows "Enable GPS" at its start and then opens the same Android
 page. The difference is on purpose: Every Door goes on without the GPS when the user comes back
@@ -395,7 +392,7 @@ Moving the map opens it for the POI nearest to its centre (below). It says which
   the editor shows ("Not edited for 7 years") as its state description.
 
 **Buttons** on the map, top right: menu, upload or update (see below), switch between street map and aerial imagery, my location. Top left, smaller: the
-switch of the background GPS ([The button on the map](#the-button-on-the-map)). Bottom right, in the
+switch that pauses the recording, unless nothing is to be recorded ([The button on the map](#the-button-on-the-map)). Bottom right, in the
 primary colour: **"+"**, which starts adding a POI. A long press on the map does the same at the
 pressed spot. See [Adding and moving a POI](#adding-and-moving-a-poi), also for what the screen
 looks like while a position is being chosen.
@@ -557,7 +554,7 @@ a POI stays green" (three chips, "60 days", "6 months" and "12 months", of which
 selected; a tap takes effect at once on everything that shows whether a POI is checked, see
 [Check dates](#check-dates); the note above them says that schools, hospitals, churches and the
 like always stay green for 12 months), "Remove downloaded data" (pending changes are kept),
-"GPS and survey…" (which opens the dialog described under [Settings](#settings)), "AI sign & menu
+"Cell towers and Wi-Fi…" (which opens the dialog described under [Settings](#settings)), "AI sign & menu
 scanner" (the chosen method, a switch "Show the AI button on a POI", and "AI settings…"), version, and
 the credits required by the data and software licences (OpenStreetMap, Esri, the
 name-suggestion-index, country-coder, MapLibre Native, ZXing).
@@ -2459,10 +2456,12 @@ an interval and a distance alone, counts as "low power" for every provider but G
 fused provider then leaves the satellites alone. (Until 2026-12-15 the minimum distance was
 1 m and the request had no quality.)
 
-Who is listening is counted by name (`hold(who)`, `release(who)`): `screen` while the app is
-visible, `survey` while [the background service](#the-service) runs. The updates stop when the
-last of them lets go. So the GPS runs all the time the app is on screen, and off screen for as
-long as the service does.
+The updates run **only while the app is on screen**: from the activity's `ON_START` to its
+`ON_STOP` (`start`, `stop`), and `start` once more when the permission is given. Off screen the
+app does not use the position at all. After a long time away the first exact fix therefore takes
+as long as the satellite receiver needs, some twenty seconds at worst. (From 2026-12-15 to
+2026-12-17 a foreground service kept the GPS running in the background; it was removed together
+with its three permissions, see the change log.)
 
 Besides the best fix of all providers (`location`, which the map and the list use) the source
 publishes the fixes of the GPS provider alone, as they come (`satellite`). The survey takes
@@ -2474,142 +2473,110 @@ off, the app stays shut: see [The GPS gate](#the-gps-gate). With the approximate
 the source does not listen at all: updates asked for then would stay approximate even after the
 precise location is allowed.
 
-## Background GPS and survey
+## Survey
 
-Two things that go together, because both need the satellite receiver all the time:
+While the app is on screen it notes which cell towers and Wi-Fi networks the phone hears where,
+and sends the notes to two public databases: **BeaconDB**, which needs no account, from the
+start, and **OpenCelliD** once the user has entered an access token. Nothing of it is shown: no
+map, no list of scans – three switches, a field for the token, a few lines of status, and a
+button in the corner of the map that pauses it.
 
-1. **The GPS never rests while the app is in use.** On screen that is the
-   [location source](#location) itself. Off screen a background service takes over, so the
-   position is exact the moment the user looks at the phone again instead of twenty seconds
-   later. A button in the corner of the map stops it.
-2. **Recording along the way.** While that service runs, the app notes which cell towers
-   and Wi-Fi networks the phone hears where, and sends the notes to two public databases:
-   **BeaconDB**, which needs no account, from the start, and **OpenCelliD** once the user has
-   entered an access token. Nothing of it is shown: no map, no list of scans – three
-   switches, a field for the token and a few lines of status.
-
-The second part follows the app **Network Survey** (`com.craxiom.networksurvey`, Apache-2.0),
-whose "community upload" does the same; its source was read for the file formats, the rules
-for what is worth keeping and the way server answers are understood. What was changed on
-purpose is listed under [Differences from Network Survey](#differences-from-network-survey).
+It follows the app **Network Survey** (`com.craxiom.networksurvey`, Apache-2.0), whose
+"community upload" does the same; its source was read for the file formats, the rules for what
+is worth keeping and the way server answers are understood. What was changed on purpose is
+listed under [Differences from Network Survey](#differences-from-network-survey).
 
 Files: `core/survey/` (rules and formats, pure Kotlin, tested), `data/survey/` (scanning, the
-queue, sending, the settings), `SurveyService.kt`, `ui/SurveyUi.kt`.
+queue, sending, the settings), `ui/SurveyUi.kt`.
 
-### The service
+### When it records
 
-`SurveyService` is a foreground service of the type `location`. That type is what lets an app
-with the "while in use" location permission go on receiving positions after it left the
-screen – on the condition that the service was started while the app was on screen.
+All of this has to hold (`SurveyController`, `SurveyPrefs.recording`):
 
-- **Started** from two places only, both with the app on screen: `SurveyController.appVisible()`,
-  called every time the main screen comes to the front (never behind the
-  [GPS gate](#the-gps-gate)), and the switch. It starts when the setting `background` is on
-  (the default), the [explanation](#the-explanation-shown-once) has been answered, and the
-  **precise** location is permitted. With the approximate position alone there is no satellite
-  fix, and Android hands out neither Wi-Fi networks nor cell towers.
-- **Never restarted by the system** (`START_NOT_STICKY`): a restart would come from the
-  background and be refused. The app starts it again the next time it is opened.
-- **What it does**: it holds on to the location source under the name `survey`, so the
-  position updates do not stop with the screen, and hands every satellite fix to
-  `SurveyCollector`. It watches the settings: the two recording switches take effect at once,
-  and `background` turning false stops it.
-- **Notification** (channel `survey`, "Background GPS and survey", low importance: shown,
-  no sound, no pop-up; id 1; ongoing): title "The GPS is kept running", and below it
-  [how many Wi-Fi networks were seen today](#the-networks-of-the-day) and what is
-  being recorded – "Recording cell towers and Wi-Fi networks along the way.", "Recording cell
-  towers along the way.", "Recording Wi-Fi networks along the way." or, with both switches off,
-  "So that your position is exact when you look again." The number comes first ("128 Wi-Fi
-  networks seen today. Recording cell towers …"), because folded up the notification has room
-  for one line; opened up it shows the whole text. A tap opens the app. The action
-  **"Stop"** stores `background = false` and ends the service. If the user refuses the
-  notification permission the service runs all the same and Android lists it among the active
-  apps; only the notification is missing.
-- **Stopped** by the corner button, the switch in the settings or "Stop" in the notification.
-  All three store `background = false`, so it stays off until the user switches it on again
-  or the app is next **started**.
-- **Back on at every start**: `MainActivity.onCreate` without saved state (a launch that
-  creates the screen anew: the first after the phone or the app was restarted, after the app
-  was swiped out of the recent apps, or after it was left with Back) calls `SurveyController.appStarted()`, which stores
-  `background = true`. Bringing an app that is still open back to the front is not a start
-  (the activity is `singleTask`; checked on the emulator on 2026-12-16: switched off, then Home
-  and the launcher icon, it stays off; Back and the icon, or the app ended and opened, it is
-  on again), nor is Android recreating the screen after turning the phone.
-  The service then starts as usual when the main screen comes to the front, under the same
-  conditions (explanation answered, precise location).
-  Nothing else ends it: not standing still, not a low battery, not a timer
-  (see [Not done](#not-done)).
+- the app is on screen (from `ON_START` to `ON_STOP`) and the [GPS gate](#the-gps-gate) is open;
+- the [explanation](#the-explanation-shown-once) has been answered;
+- at least one of the switches "Wi-Fi networks" and "Cell towers" is on (`SurveyPrefs.wanted`);
+- it is not paused.
+
+`SurveyHost` tells the controller when the app comes on screen and leaves it (`appVisible`,
+`appHidden`). In between, the controller hands every satellite fix to the one `SurveyCollector`
+there is, and a changed switch takes effect at once. When the app leaves the screen nothing more
+is recorded, not even the answer to a scan that was still asked for. There is **no service, no
+notification and no use of the position in the background**, so neither the permissions for
+those nor the declaration Google Play asks for with a foreground service are needed.
+
+The collector remembers where the last kept scan was taken for as long as the app's process
+lives. Looking at the phone again on the same spot therefore records nothing new.
+
+**The pause** (`paused`) is set by the [corner button](#the-button-on-the-map) and ends with
+another tap or when the app is next **started**: `MainActivity.onCreate` without saved state (a
+launch that creates the screen anew: the first after the phone or the app was restarted, after
+the app was swiped out of the recent apps, or after it was left with Back) calls
+`SurveyController.appStarted()`. Bringing an app that is still open back to the front is not a
+start (the activity is `singleTask`), nor is Android recreating the screen after turning the
+phone. To record nothing for good, the two switches in the settings are there.
 
 Permissions and features in the manifest, besides those the app had:
 
 | Entry | For |
 |---|---|
-| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION` | The service |
-| `POST_NOTIFICATIONS` | Its notification; asked once, right after the explanation |
 | `ACCESS_WIFI_STATE`, `CHANGE_WIFI_STATE` | Reading the result of a Wi-Fi scan, asking for one |
 | `ACCESS_NETWORK_STATE` | "Wi-Fi only": knowing whether the connection in use is Wi-Fi or the mobile network |
 | `uses-feature` telephony, wifi, location.gps, all `required="false"` | So that a tablet without a mobile radio can still install the app |
 
 Cell towers need no permission beyond the precise location; the app does not ask for
-`READ_PHONE_STATE`. Background location (`ACCESS_BACKGROUND_LOCATION`) is not needed either,
-because of the foreground service.
+`READ_PHONE_STATE`.
 
 ### The button on the map
 
 A small floating button in the **top left** corner of the map, 8 dp from the edges
 (`SurveyButton`; the top right is taken by the menu). It shows a dot with two arcs on each
-side (`ic_survey.xml`) in the primary colour while the service runs, and the same picture
-struck through and greyed (`ic_survey_off.xml`) while it does not. A tap switches, and says so
+side (`ic_survey.xml`) in the primary colour while recording is on, and the same picture
+struck through and greyed (`ic_survey_off.xml`) while it is paused. **With both recording
+switches off there is no button**: there would be nothing to pause. A tap switches, and says so
 in a snackbar:
 
 | Tap while | Effect | Message |
 |---|---|---|
-| running | stops the service | "Background GPS and recording stopped", or "Background GPS stopped" when nothing is recorded |
-| not running | starts it | "Background GPS on, recording along the way", or "Background GPS on" |
-| not running, no precise location | nothing | "The background GPS needs the permission for your precise location" |
+| recording | pauses, and sends what waits | "Recording paused until the app is next started" |
+| paused | goes on | "Recording cell towers and Wi-Fi networks along the way" (or only one of the two, as the switches stand) |
 
-Screen readers hear "Background GPS is on. Stop it" / "Background GPS is off. Start it".
+Screen readers hear "Recording cell towers and Wi-Fi networks. Pause it" / "Recording is
+paused. Go on".
 
 ### The explanation, shown once
 
-The first time the main screen shows with the precise location permitted, a dialog explains
-the background GPS and asks whether the recordings may be sent to BeaconDB and OpenCelliD. It
-cannot be closed without an answer (not with Back, not with a tap beside it), and until it is
-answered nothing runs: no service, no scan. The wording, since the request for this feature
-asked for a message that says what the two databases are:
+The first time the main screen shows with the [GPS gate](#the-gps-gate) open, a dialog asks
+whether the recordings may be made and sent to BeaconDB and OpenCelliD. It cannot be closed
+without an answer (not with Back, not with a tap beside it), and until it is answered nothing is
+recorded. The wording, since the request for this feature asked for a message that says what the
+two databases are:
 
-> **An exact position, and a way to help**
->
-> Still There is of little use with a vague position, so it keeps the GPS running: while you
-> use it, and in the background in between. That costs battery.
->
-> (icon) This button in the corner of the map stops it. So does “Stop” in the notification.
->
 > **Do you want to help two public projects?**
 >
-> The app can note which cell towers and Wi-Fi networks your phone hears where, and send that
-> on. With it, other devices find out where they are without GPS.
+> While Still There is on screen, it can note which cell towers and Wi-Fi networks your phone
+> hears where, and send that on. With it, other devices find out where they are without GPS.
 >
 > • BeaconDB is what major Linux distributions use to tell a laptop or a phone where it is, for
 > free.
 >
 > • OpenCelliD is open data: a map of the world's cell towers that anyone may download and use.
 >
+> (icon) This button in the corner of the map pauses the recording.
+>
 > (small) Sent are positions along your way with the towers and networks heard there. No name
 > and no account go with them. Hidden networks, and networks whose owner opted out with
 > “_nomap” in the name, are left out.
 >
-> (small) OpenCelliD also needs an access token. You can add it in the menu under “GPS and
-> survey”, and change your answer there.
+> (small) OpenCelliD also needs an access token. You can add it in the menu under “Cell towers
+> and Wi-Fi”, and change your answer there.
 >
 > (switch, on) **Send to BeaconDB and OpenCelliD** – "On: recorded along the way and sent." /
 > "Off: nothing is recorded or sent."
 
 One button, **"Continue"**, stores the answer (`SurveyPrefs.introAnswered`): with the switch off,
 `wifi` and `cells` both become false; with it on they stay as they are, or both become true if
-both were false. Either way `intro_seen` is stored, the service starts – the answer is about
-recording, not about the background GPS – and the notification permission is asked for if it
-is missing.
+both were false. Either way `intro_seen` is stored.
 
 **The switch is on to begin with.** It opens where the settings stand, and `wifi` and `cells`
 default to true: BeaconDB takes scans without an account or a token, so nothing has to be set up
@@ -2625,30 +2592,27 @@ scrolling.
 
 ### Settings
 
-The menu dialog has a section "GPS and survey" ("The GPS in the background, and recording cell
-towers and Wi-Fi networks for OpenCelliD and BeaconDB.") whose button **"GPS and survey…"**
+The menu dialog has a section "Cell towers and Wi-Fi" ("Recording cell towers and Wi-Fi networks
+along the way, for BeaconDB and OpenCelliD.") whose button **"Cell towers and Wi-Fi…"**
 opens a dialog of that name. Top to bottom – what can be changed first, the explanation last:
 
-1. Switch **"GPS in the background"**, with one of "Running: the position is exact the moment
-   you look at the phone. It costs battery.", "Off until the app is next started. The GPS runs
-   only while the app is on screen." or "Needs the permission for your precise location." (then disabled). It is the
-   corner button in another place.
-2. Heading "Record along the way", then the switch **"Wi-Fi networks"** ("Sent to BeaconDB.",
-   or "Wi-Fi is switched off on this phone, so none are heard." when neither Wi-Fi nor
-   Android's "Wi-Fi scanning" is on) and the switch **"Cell towers"** ("Sent to BeaconDB. With
-   a token below, to OpenCelliD as well." / "Sent to BeaconDB and OpenCelliD.").
-3. In red, when something is to be recorded and the service does not run: "Nothing is recorded
-   while the GPS in the background is off."
-4. Heading "Send", then the switch **"Over Wi-Fi only"**, off by default ("Off: scans are also
+1. Heading "Record while the app is on screen", then the switch **"Wi-Fi networks"** ("Sent to
+   BeaconDB.", or "Wi-Fi is switched off on this phone, so none are heard." when neither Wi-Fi
+   nor Android's "Wi-Fi scanning" is on) and the switch **"Cell towers"** ("Sent to BeaconDB.
+   With a token below, to OpenCelliD as well." / "Sent to BeaconDB and OpenCelliD.").
+2. In red, when something is to be recorded and the button on the map has paused it: "Paused
+   with the button on the map, until the app is next started."
+3. Heading "Send", then the switch **"Over Wi-Fi only"**, off by default ("Off: scans are also
    sent over mobile data." / "Scans wait until the phone is on Wi-Fi."). Switching it off
    sends what was waiting, if an upload is due.
-5. The field **"OpenCelliD access token"** (one line, fixed-width letters, shown as typed,
+4. The field **"OpenCelliD access token"** (one line, fixed-width letters, shown as typed,
    no autocorrection; spaces and line breaks are dropped as they are typed or pasted), the note
    "Your own token, which is free: sign up at opencellid.org and copy it from your account
    page. Without one, cell towers go to BeaconDB only." and the button "Open opencellid.org".
    The token is stored when the dialog closes, not letter by letter – half a token would only
    be refused – and a changed token starts an upload at once.
-6. Status, only once something was recorded: "N scans waiting to be sent, M sent so far.";
+5. Status, only once something was recorded: [how many Wi-Fi networks were seen
+   today](#the-networks-of-the-day); "N scans waiting to be sent, M sent so far.";
    with "Over Wi-Fi only" on, scans waiting and the phone not on Wi-Fi: "The phone is not on
    Wi-Fi: they wait until it is." (it comes and goes as the connection changes, while the
    dialog is open); on
@@ -2657,17 +2621,17 @@ opens a dialog of that name. Top to bottom – what can be changed first, the ex
    accept this access token. Cell towers wait until it is corrected." (red), "OpenCelliD turned
    down some of the scans." / "BeaconDB turned down some of the scans." (red), "OpenCelliD
    could not be reached last time. The app tries again." / the same for BeaconDB (grey).
-7. While Wi-Fi networks are recorded and Android limits Wi-Fi scans: a yellow box "Hear more
+6. While Wi-Fi networks are recorded and Android limits Wi-Fi scans: a yellow box "Hear more
    Wi-Fi networks" with the steps of [the suggestion](#a-suggestion-for-those-who-use-the-app-often)
    and its button.
-8. Heading "Where it goes": the sentence about other devices, the two sentences about
+7. Heading "Where it goes": the sentence about other devices, the two sentences about
    BeaconDB and OpenCelliD and the small print about what is sent, as in the explanation.
 
 "Done" closes it. Settings are kept in the preferences file `survey`:
 
 | Key | Type, default | Meaning |
 |---|---|---|
-| `background` | boolean, true | The service is wanted; set back to true at every start of the app |
+| `paused` | boolean, false | Nothing is recorded; set back to false at every start of the app |
 | `wifi`, `cells` | boolean, true | What is recorded |
 | `wifi_only` | boolean, false | Send only while the phone is on Wi-Fi |
 | `opencellid_token` | string, empty | The user's token |
@@ -2680,9 +2644,8 @@ opens a dialog of that name. Top to bottom – what can be changed first, the ex
 
 Nothing runs on a timer. **Every satellite fix is the occasion to ask for a scan**, if the
 phone has moved on since the last scan of that kind that was kept; the answer is paired with
-the position the phone has when it arrives. Without a good fix – indoors, in a pocket that
-hears no satellites – nothing is scanned and nothing recorded, and standing still costs no
-scans at all.
+the position the phone has when it arrives. Without a good fix – indoors, say – nothing is
+scanned and nothing recorded, and standing still costs no scans at all.
 
 **The position** comes from the GPS provider only (`LocationSource.satellite`), never from
 the fused or the network provider: a position worked out from Wi-Fi networks and cell towers
@@ -2783,9 +2746,9 @@ scans can wait for days); beyond that the oldest go, sent or not.
 
 ### The networks of the day
 
-The notification of the service says how many Wi-Fi networks were seen today: "128 Wi-Fi
-networks seen today.", "1 Wi-Fi network seen today.", and "0 Wi-Fi networks seen today." from
-midnight until the first scan. While Wi-Fi networks are not recorded there is no number.
+The status lines of the [settings](#settings) say how many Wi-Fi networks were seen today: "128
+Wi-Fi networks seen today.", "1 Wi-Fi network seen today.", and nothing from midnight until the
+first scan.
 
 Counted are the **different access points recorded** since midnight in the phone's time zone,
 told apart by their address. One passed twice counts once; a router with two bands has two
@@ -2804,20 +2767,18 @@ CREATE TABLE wifi_today (
 ```
 
 `SurveyStore.wifiSeenOn(day, wifi)` deletes the rows of every other day, adds the addresses of
-a scan and returns the number of rows. It is called for every stored Wi-Fi scan, and without a
-scan when the service starts and when Android announces a new date, a changed clock or a
-changed time zone (`ACTION_DATE_CHANGED`, `ACTION_TIME_CHANGED`, `ACTION_TIMEZONE_CHANGED`,
-received by the service while it runs). Android announces midnight when the phone is next
-awake: a phone asleep at midnight sets the number to 0 as soon as it wakes up, and is not woken
-for it. The number survives restarts of the app and the phone. Arriving in a time zone where
-it is another day starts it again as well.
+a scan and returns the number of rows. It is called for every stored scan and when the settings
+dialog opens, so nothing has to listen for midnight. The number survives restarts of the app and
+the phone. Arriving in a time zone where it is another day starts it again as well.
 
 ### Sending
 
 Nothing is scheduled. An upload is tried when a scan is stored, when the app comes on screen,
-when the service stops, when the phone comes onto Wi-Fi and when the user presses "Upload" in the
+when it is paused, when the phone comes onto Wi-Fi and when the user presses "Upload" in the
 [upload dialog](#upload-dialog) – but at most every 5 minutes (`UPLOAD_INTERVAL_MS`), except
-after the service stopped, the token changed or "Upload" was pressed, which send at once. The
+after a pause, a changed token or "Upload", which send at once. Leaving the app is not an
+occasion: Android may freeze the app moments later, and looking at the phone a hundred times a day
+would make as many requests. What was recorded last goes the next time the app is open. The
 last one is for the user who is uploading anyway: the scans go along with the edits, each to
 their own server, and neither waits for the other or fails with it. "Wi-Fi only" (below) holds
 for it too. It runs on a background thread, one upload at a time. What could not be sent waits for
@@ -2832,7 +2793,7 @@ network. A VPN lists what it runs over, so one over the mobile network is not Wi
 is kept up to date by a callback on the default network (`registerDefaultNetworkCallback`),
 which lives as long as the app's process; the change from "not on Wi-Fi" to "on Wi-Fi" is the
 occasion "comes onto Wi-Fi" named above. If the state cannot be read, the phone counts as not on Wi-Fi.
-A phone that comes home with the service stopped and the app closed sends the next time the
+A phone that comes home with the app closed sends the next time the
 app is opened: there is still no scheduled job.
 
 `SurveyUploader.run(token)` sends to each database on its own, in batches of 100 scans
@@ -2974,11 +2935,11 @@ limit is on. When the user comes back with the limit off, scans simply come ever
 | BeaconDB body | One item per cell or access point | One item per scan, with everything heard in it | Smaller requests, and what was heard together stays together |
 | OpenCelliD key | The user's, or a key shared by all its users | The user's only | A shared key belongs to the app it was issued to; without a token cells go to BeaconDB alone |
 | Bluetooth, GNSS measurements, log files, MQTT, a map of the survey | Yes | No | Not asked for |
-| Upload | A scheduled job (WorkManager), started by the user or automatically | By itself, when a scan is stored, at most every 5 minutes | There is no screen for it, and nothing to schedule while the service runs anyway |
+| Upload | A scheduled job (WorkManager), started by the user or automatically | By itself, when a scan is stored, at most every 5 minutes | There is no screen for it, and what waits can wait until the app is next open |
 
 ## Tests
 
-`./gradlew testDebugUnitTest` runs 330 JVM tests in `app/src/test/`; no device is needed.
+`./gradlew testDebugUnitTest` runs 366 JVM tests in `app/src/test/`; no device is needed.
 `NsiTest` reads the two brand files the build has just made (Gradle passes their folder as the
 system property `nsi.assets`), so it has to be started through Gradle, as Android Studio does.
 
@@ -3004,8 +2965,7 @@ system property `nsi.assets`), so it has to be started through Gradle, as Androi
 | `data/GpsNeedTest.kt` | What the [GPS gate](#the-gps-gate) asks for, and in which order |
 | `core/survey/SurveyFormatsTest.kt` | The BeaconDB body, field by field (position with and without the optional values, cells of each radio, a 5G cell id beyond 32 bits, access points, names with quotes and accents, an opted-out network that got into the queue), and BeaconDB's answers; the OpenCelliD file line by line for GSM, UMTS, LTE and NR, the number of fields, empty optional values, the device name cut and quoted, and every answer of OpenCelliD's upload address |
 | `data/survey/SurveyUploaderTest.kt` | Whole uploads against a fake server that plays both databases, with an in-memory queue: no token, a token (the multipart parts), batches of 100, BeaconDB down while OpenCelliD works and the next run, a refused token and its correction, a token removed, a refused batch that does not block, no connection, a failing server asked once only, scans with nothing sendable, an empty queue |
-| `SurveyNotificationTest.kt` | The text of the service's notification: the number of networks first, one and many, zero, no number before it is known or while Wi-Fi networks are not recorded |
-| `ui/SurveyStatusLinesTest.kt` | The defaults of the survey (recording on, any connection, no token, nothing before the explanation is answered), the answers to its question (left as it stands, no, yes after the settings were changed) and the status lines of the "GPS and survey" dialog: nothing before anything was recorded, what waits and what was sent, waiting for Wi-Fi with "Wi-Fi only", a refused token as a problem, an emulator |
+| `ui/SurveyStatusLinesTest.kt` | The defaults of the survey (recording wanted, any connection, no token, nothing before the explanation is answered), the pause, the answers to its question (left as it stands, no, yes after the settings were changed) and the status lines of the "Cell towers and Wi-Fi" dialog: nothing before anything was recorded, the networks of the day, what waits and what was sent, waiting for Wi-Fi with "Wi-Fi only", a refused token as a problem, an emulator |
 | `ui/EditorSessionTest.kt` | The question about the previous business's tags from typing to answer: removing the ticked ones, keeping all, the old name typed back, another name of the same brand, a picked brand, a new name saved earlier. The same after a change of type, by the chooser and by hand: another business, a correction, a new name after it, a confirmed name, no name, a closed place, a brand with and without something to overwrite, a wrong pick taken back, the cuisine chips, a POI that is being added |
 | `data/QrDecoderTest.kt` | Generated pictures: a code anywhere in the frame, turned, with a long address with accents, light on dark, at low contrast; a picture without a code |
 | `data/LinkResolverTest.kt` | Against a local fake server: `HEAD` only, the chain in order with relative and absolute `Location`, a circle, the limit of 4, targets that are no web address, errors, an unreachable server; and `https` first for a plain `http` address (asked once, fallback, redirect to `http`, explicit port) |
@@ -3139,8 +3099,8 @@ read-only, so nothing of this stayed on it):
   fetched; "Downloading…" the moment the editor is closed.
 
 Without a login screen (2026-12-17), on the emulator (read-only), with the app's data cleared
-and the build's real client id: the app opens on the map with the explanation of the background
-GPS; the data of the place is downloaded without an account; the menu shows "Not logged in…" with
+and the build's real client id: the app opens on the map with the explanation of the survey;
+the data of the place is downloaded without an account; the menu shows "Not logged in…" with
 "Log in" and "Create an account"; after confirming a POI the upload button shows 1 and its dialog
 the login offer above the comment and the edit, with "Upload" disabled; "Log in" opens the
 browser, and Back returns to the dialog with the comment and the edit still there.
@@ -3166,8 +3126,28 @@ The brand data of the build, on the development Mac (Python 3.9):
 Not tried: a build started from Android Studio itself (the builds above ran in a terminal with
 Android Studio's JDK), Windows or Linux, and the day NSI changes its layout.
 
-The background GPS and the survey, on the emulator (API level 37, position set with
-`adb emu geo fix`, state read with `dumpsys` and by copying `survey.db` and the preferences):
+The survey while the app is on screen only (2026-12-17), on the emulator (API level 37, read-only,
+position set with `adb emu geo fix`, state read with `dumpsys` and by copying `survey.db` and the
+preferences):
+
+- the installed app asks for neither the foreground-service permissions nor notifications, has no
+  service running, and goes from the explanation (all of it on one screen) straight to the map;
+- a walk of 12 steps of 22 m, one every 3 s: 7 cell scans and 2 Wi-Fi scans; Home, and all three
+  position requests are gone the moment the app leaves the screen; 10 more steps store nothing;
+  back in the app, recording goes on;
+- five times Home and back on one spot: no cell scan, and one Wi-Fi scan, which had been due;
+- the button: paused, with the message and the struck-through icon, 8 steps store nothing, also
+  after Home and back; the settings say so in red; ending and opening the app ends the pause;
+- both switches off: the button is gone; on again: it is back, still paused;
+- turned sideways and back, recording stays on; with the phone's location off nothing is stored,
+  and recording goes on when it is back;
+- preferences as the previous version stored them, with its background GPS switched off: every
+  other setting is kept, and recording is on.
+
+The background GPS and the survey as they were until 2026-12-17, with a foreground service that
+no longer exists. What these lists say about scans, the queue, the settings and the suggestion
+still holds. On the emulator (API level 37, position set with `adb emu geo fix`, state read with
+`dumpsys` and by copying `survey.db` and the preferences):
 
 - the explanation at the first start, all of it on one screen (in its first version, whose
   buttons were "Record and send" and "Not now"); "Record and send" switches both
@@ -3213,7 +3193,8 @@ day, on a fresh read-only emulator):
   highlighted "Wi-Fi scan throttling". With that switch off the suggestion stays away, the
   yellow box leaves the settings, and Wi-Fi scans are stored 10 s apart.
 
-[The networks of the day](#the-networks-of-the-day), on a fresh read-only emulator:
+[The networks of the day](#the-networks-of-the-day), on a fresh read-only emulator, when the
+number stood in the notification and the service listened for midnight:
 
 - a `survey.db` of version 1 with a waiting scan is upgraded and keeps the scan;
 - the emulator's one network counts once however often it is heard; with 128 addresses written
@@ -3254,8 +3235,7 @@ Nothing was uploaded.
 **Not yet verified: the survey on a real phone, and a real upload.** An emulator has one
 invented cell and one invented network and never sends, so everything about real radios is
 untried: several cells and SIMs, neighbouring cells without identity, 5G on a real modem, a
-street full of access points, how many scans a walk produces, the battery a day of it costs,
-what the phone makers' battery savers do to the service, and whether BeaconDB and OpenCelliD
+street full of access points, how many scans a walk produces, the battery it costs, and whether BeaconDB and OpenCelliD
 (with a real token) take what the app sends. The requests themselves are covered by
 `SurveyFormatsTest` and `SurveyUploaderTest` against a fake server. Also untried: "Wi-Fi only"
 holding back a real upload on mobile data and letting it go at home, a hotspot or a VPN, and
@@ -3293,7 +3273,7 @@ permission and the location switched off:
   for the switch;
 - "Open the settings" opens Android's location page; Back without switching it on, a tap beside
   the dialog, and leaving and reopening the app all end at the dialog again; with the switch on,
-  Back leads to the app, the explanation of the background GPS comes next, and the position is
+  Back leads to the app, the explanation of the survey comes next, and the position is
   right;
 - the location switched off with a changed name in the editor: the dialog comes at once, also
   after turning the phone; with the location back on the dialog goes without a tap and the
@@ -3421,10 +3401,9 @@ Deliberate limits of this first version:
   which the location cannot be switched on (forbidden by an employer, for instance) cannot use
   the app. A device without a satellite receiver can: the gate asks for the location switch, not
   for the receiver.
-- The background GPS runs until the user stops it. It does not notice that the phone has been
-  lying on a table for an hour, and it does not stop at a low battery; the notification is the
-  reminder. It also does not start by itself after a restart of the phone or after Android
-  ended the app: it starts when the app is next opened.
+- The GPS and the survey stop when the app leaves the screen. With the screen off or another app in
+  front nothing is recorded, and the first exact position after a long time away takes some
+  seconds.
 - Unless "Over Wi-Fi only" is switched on, the survey sends over any connection, mobile data
   included (by a rough estimate a few hundred kB for an hour's walk; not measured). "Wi-Fi"
   there means Wi-Fi or a cable, also a metered hotspot. There is no button just for sending the
@@ -3433,8 +3412,6 @@ Deliberate limits of this first version:
 - The reminder about Android's scan limit has no "never again": it returns every thirty days
   of use for as long as the limit is on and Wi-Fi networks are recorded.
 - No Bluetooth beacons, although BeaconDB takes them. No CDMA and TD-SCDMA cells.
-- The survey records only while the service runs; with the background GPS switched off nothing
-  is recorded even while the app is on screen.
 - The OpenCelliD token is stored as it is typed, in the app's preferences, like the other
   settings; it is in the app's backup. It is checked only by using it.
 - No offset correction for aerial imagery. No zoom-to-fit of the listed POIs.
@@ -3467,8 +3444,7 @@ Loose ends:
 | Custom Tab + intent filter | `ASWebAuthenticationSession` with callback scheme `stillthere` | It handles the redirect itself; register the scheme in Info.plist |
 | LocationManager | Core Location (`CLLocationManager`, when-in-use permission) | `desiredAccuracy = kCLLocationAccuracyBest`, `distanceFilter = kCLDistanceFilterNone`, for the same reason as the high-accuracy request here |
 | The GPS gate: `isLocationEnabled`, `MODE_CHANGED_ACTION`, the two settings pages | `CLLocationManager.locationServicesEnabled()` (not on the main thread), `authorizationStatus` and `accuracyAuthorization == .fullAccuracy`, all looked at again in `locationManagerDidChangeAuthorization` | Only the app's own settings page can be opened (`UIApplication.openSettingsURLString`); there is no public address for the system's Location Services page, so the dialog has to describe the way there. iOS asks once only: after a refusal always show the way through the settings. Apple's review may object to an app that does nothing without the location: check the guidelines first |
-| `SurveyService`, a foreground service of the type location | The background mode "Location updates" (`UIBackgroundModes: location`), `allowsBackgroundLocationUpdates = true`, `pausesLocationUpdatesAutomatically = false`, `showsBackgroundLocationIndicator = true`; from iOS 17 a `CLBackgroundActivitySession` | With the when-in-use permission this works as long as the updates were started while the app was on screen – the same condition as on Android. The blue indicator in the status bar takes the place of the notification; there is no "Stop" in it, so the corner button is the only switch |
-| Recording cell towers and Wi-Fi networks (`SurveyCollector`, `core/survey/`, `data/survey/`) | **Nothing.** iOS has no public way to list the Wi-Fi networks in range or to read a cell's identity (`NEHotspotNetwork.fetchCurrent` gives the connected network only, and Core Telephony no cell identity) | Leave out both switches, the token field, the explanation's second half, the suggestion and the queue. What remains of this feature on iOS is the background GPS and its button |
+| Recording cell towers and Wi-Fi networks (`SurveyCollector`, `core/survey/`, `data/survey/`) | **Nothing.** iOS has no public way to list the Wi-Fi networks in range or to read a cell's identity (`NEHotspotNetwork.fetchCurrent` gives the connected network only, and Core Telephony no cell identity) | Leave out the whole [survey](#survey): the explanation, the button on the map, the settings, the suggestion and the queue. `UIBackgroundModes: location` is not needed either |
 | Custom Tab on `<web base>/user/new` ("Create an account") | `SFSafariViewController`, or the same `ASWebAuthenticationSession` as the login | OpenStreetMap's login form has a "Sign Up" tab, so the login session alone already lets a newcomer register |
 | CameraX + ZXing | AVFoundation: `AVCaptureSession` with an `AVCaptureMetadataOutput` limited to `.qr`, or VisionKit's `DataScannerViewController` | The system reads the code, so `QrDecoder` has no counterpart. `NSCameraUsageDescription` in Info.plist. Torch: `AVCaptureDevice.torchMode`. The simulator has no camera: scanning can only be tried on a device, everything after it through `LinksTest` |
 | `LinkResolver` on OkHttp | URLSession with a delegate whose `willPerformHTTPRedirection` passes `nil` | That stops the automatic following, so each hop can be recorded. `httpMethod = "HEAD"`, no cookie storage, 2.5 s timeout |
@@ -3523,7 +3499,7 @@ Things that cost time on Android and will have equivalents:
   writing of an edit in one step (the app uses a mutex), but never hold it during a request.
 - Do not put a login in front of the app: Google Play's review cannot create accounts, and Apple's
   App Review asks for the same. Offer it at upload, as [Logging in](#logging-in) describes. The
-  [GPS gate](#the-gps-gate) comes before the explanation of the background GPS: one question at
+  [GPS gate](#the-gps-gate) comes before the explanation of the survey: one question at
   a time.
 - A position request that does not say "best accuracy" lets the system save power by leaving
   the satellites alone. On Android the request needed an explicit quality before the fused
@@ -3848,7 +3824,7 @@ Still There is licensed under Apache-2.0, see [LICENSE](LICENSE).
   (`SurveyController.appStarted()`, called from `MainActivity.onCreate` without saved state).
   Switched off from the corner button, the settings or the notification, it now stays off only
   until the app is next started; the note of the settings switch says so ("Off until the app is
-  next started. …"). See [Background GPS and survey](#background-gps-and-survey).
+  next started. …"). Removed on 2026-12-17.
 - **2026-12-16** – The quick menu no longer has an "Edit details" button: a tap anywhere on the
   card outside its buttons, or swiping the card up by 40 dp, opens the editor. A handle at the top
   of the card hints at the swipe; the card follows the finger up and springs back. "Still here"
@@ -3907,3 +3883,14 @@ Still There is licensed under Apache-2.0, see [LICENSE](LICENSE).
   upload and the way to the login page work. A login that succeeds and an accepted upload are still
   open; the steps are listed under [What has been verified](#what-has-been-verified). Added the
   warning about mixing sandbox and live builds. No change in the app.
+- **2026-12-17** – No GPS in the background any more: the GPS and the survey run only while the app
+  is on screen. Removed: `SurveyService`, its notification, the permissions `FOREGROUND_SERVICE`,
+  `FOREGROUND_SERVICE_LOCATION` and `POST_NOTIFICATIONS` (and with them the declaration in Play
+  Console), `LocationSource.hold` and `release`, the switch "GPS in the background",
+  `SurveyNotificationTest`. `SurveyController` now runs the `SurveyCollector` itself between
+  `appVisible` and `appHidden`. The button on the map pauses the recording until the app is next
+  started, and is not there when nothing is to be recorded; the setting `background` became
+  `paused`. The explanation at the first start is now only the question about BeaconDB and
+  OpenCelliD, the menu entry is called "Cell towers and Wi-Fi", and the number of networks seen
+  today moved from the notification to its status lines. `PRIVACY.md` and `README.md` follow. See
+  [Survey](#survey). Unit tests pass (366); checked on the emulator.

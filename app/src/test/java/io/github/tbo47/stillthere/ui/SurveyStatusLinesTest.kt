@@ -8,7 +8,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The defaults of the survey, and what the "GPS and survey" dialog says about how it is going. */
+/** The defaults of the survey, and what the "Cell towers and Wi-Fi" dialog says about how it is going. */
 class SurveyStatusLinesTest {
     private val prefs = SurveyPrefs(introSeen = true)
 
@@ -20,31 +20,41 @@ class SurveyStatusLinesTest {
     ) = statusLines(prefs, status, emulator, onWifi)
 
     @Test
-    fun `recording is on from the start, over any connection, without a token`() {
+    fun `recording is wanted from the start, over any connection, without a token`() {
         val fresh = SurveyPrefs()
-        assertTrue(fresh.background)
         assertTrue(fresh.wifi)
         assertTrue(fresh.cells)
-        assertTrue(fresh.recording)
+        assertTrue(fresh.wanted)
+        assertFalse(fresh.paused)
         assertFalse(fresh.wifiOnly)
         assertEquals("", fresh.token)
-        assertFalse("but nothing runs before the explanation is answered", fresh.introSeen)
+        assertFalse("but nothing is recorded before the explanation is answered", fresh.recording)
+    }
+
+    @Test
+    fun `a pause stops the recording and keeps what is wanted`() {
+        assertTrue(prefs.recording)
+        val paused = prefs.copy(paused = true)
+        assertFalse(paused.recording)
+        assertTrue(paused.wanted)
+        assertEquals(prefs, paused.copy(paused = false))
+        assertFalse("with both kinds off there is nothing to record", prefs.copy(wifi = false, cells = false).recording)
     }
 
     @Test
     fun `the question at the first start, left as it stands, means yes`() {
         val fresh = SurveyPrefs()
-        val answered = fresh.introAnswered(send = fresh.recording)
+        val answered = fresh.introAnswered(send = fresh.wanted)
         assertEquals(fresh.copy(introSeen = true), answered)
-        assertTrue(answered.wifi && answered.cells)
+        assertTrue(answered.wifi && answered.cells && answered.recording)
     }
 
     @Test
-    fun `a no at the first start records nothing and leaves the GPS alone`() {
+    fun `a no at the first start records nothing`() {
         val answered = SurveyPrefs().introAnswered(send = false)
         assertTrue(answered.introSeen)
+        assertFalse(answered.wanted)
         assertFalse(answered.recording)
-        assertTrue(answered.background)
     }
 
     @Test
@@ -65,6 +75,15 @@ class SurveyStatusLinesTest {
     fun `what waits and what was sent`() {
         assertEquals(listOf(StatusLine("1 scan waiting to be sent, 0 sent so far.")), lines(status = SurveyStatus(waiting = 1)))
         assertEquals(listOf(StatusLine("0 scans waiting to be sent, 12 sent so far.")), lines(prefs.copy(sent = 12)))
+    }
+
+    @Test
+    fun `the networks of the day come first`() {
+        assertEquals(
+            listOf(StatusLine("128 Wi-Fi networks seen today."), StatusLine("3 scans waiting to be sent, 12 sent so far.")),
+            lines(prefs.copy(sent = 12), SurveyStatus(waiting = 3, wifiToday = 128)),
+        )
+        assertEquals(listOf(StatusLine("1 Wi-Fi network seen today.")), lines(status = SurveyStatus(wifiToday = 1)))
     }
 
     @Test

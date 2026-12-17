@@ -19,11 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
  * fused provider alone is not enough: on some devices it only wakes up when another app asks
  * for GPS. Every provider is asked for its best, once a second, whether the device moves or
  * not: the app is of no use with a vague position, so the satellite receiver is kept busy for
- * as long as anybody is listening.
- *
- * Who is listening is counted by name ([hold], [release]): the screen while it is visible
- * ([start], [stop]), and the background service while it runs. The updates stop when the last
- * of them lets go.
+ * as long as the app is on screen ([start], [stop]), and not a moment longer.
  */
 class LocationSource(private val context: Context) {
     private val manager = context.getSystemService(LocationManager::class.java)
@@ -40,7 +36,6 @@ class LocationSource(private val context: Context) {
      */
     val satellite: StateFlow<Location?> = _satellite
 
-    private val holders = HashSet<String>()
     private var started = false
 
     private val listener = LocationListener { fix -> offer(fix, live = true) }
@@ -52,29 +47,16 @@ class LocationSource(private val context: Context) {
     private fun isGranted(permission: String): Boolean =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
-    /** The screen is visible. Called again once the permission is given, which starts the updates. */
-    fun start() = hold(SCREEN)
-
-    fun stop() = release(SCREEN)
-
-    /** [who] wants position updates from now on. */
-    @Synchronized
-    fun hold(who: String) {
-        holders += who
-        listen()
-    }
-
-    /** [who] no longer needs them; they stop when nobody does. */
-    @Synchronized
-    fun release(who: String) {
-        holders -= who
-        if (holders.isNotEmpty() || !started) return
+    /** The app has left the screen. */
+    fun stop() {
+        if (!started) return
         manager.removeUpdates(listener)
         started = false
     }
 
+    /** The app is on screen. Called again once the permission is given, which starts the updates. */
     @SuppressLint("MissingPermission") // checked through isGranted; a refusal is caught below
-    private fun listen() {
+    fun start() {
         // Not with the approximate position alone: the app does not open with it, and updates asked
         // for then would stay approximate even once the precise position is allowed. With the
         // phone's location switched off they may be asked for: they begin when it is switched on.
@@ -129,6 +111,5 @@ class LocationSource(private val context: Context) {
         /** No minimum: a fix that gets better while the device stands still is wanted too. */
         const val MIN_DISTANCE_M = 0f
         const val STALE_MS = 10_000L
-        const val SCREEN = "screen"
     }
 }

@@ -1,13 +1,10 @@
 package io.github.tbo47.stillthere.ui
 
-import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -47,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.os.bundleOf
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.tbo47.stillthere.R
 import io.github.tbo47.stillthere.StillThereApp
@@ -76,42 +74,48 @@ private fun rememberSurvey(): SurveyController {
     return remember(context) { (context.applicationContext as StillThereApp).container.survey }
 }
 
+/** What is recorded, in words: "cell towers and Wi-Fi networks". */
+private fun kinds(prefs: SurveyPrefs): String = when {
+    prefs.wifi && prefs.cells -> "cell towers and Wi-Fi networks"
+    prefs.cells -> "cell towers"
+    else -> "Wi-Fi networks"
+}
+
 /**
- * The switch in the corner of the map: the background GPS – and with it the recording of towers
- * and networks – runs, or it does not. [onMessage] gets a sentence that says what a tap did.
+ * The switch in the corner of the map: towers and networks are being recorded, or that is
+ * paused. It is not there for somebody who wants nothing recorded. [onMessage] gets a sentence
+ * that says what a tap did.
  */
 @Composable
 fun SurveyButton(onMessage: (String) -> Unit, modifier: Modifier = Modifier) {
     val survey = rememberSurvey()
-    val running by survey.running.collectAsStateWithLifecycle()
     val prefs by survey.settings.state.collectAsStateWithLifecycle()
+    if (!prefs.wanted) return
+    val recording = prefs.recording
     SmallFloatingActionButton(
         onClick = {
-            when {
-                running -> {
-                    survey.stop()
-                    onMessage(if (prefs.recording) "Background GPS and recording stopped" else "Background GPS stopped")
-                }
-                survey.start() -> onMessage(
-                    if (prefs.recording) "Background GPS on, recording along the way" else "Background GPS on"
-                )
-                else -> onMessage("The background GPS needs the permission for your precise location")
+            if (recording) {
+                survey.pause()
+                onMessage("Recording paused until the app is next started")
+            } else {
+                survey.resume()
+                onMessage("Recording ${kinds(prefs)} along the way")
             }
         },
         modifier = modifier,
     ) {
         Icon(
-            painterResource(if (running) R.drawable.ic_survey else R.drawable.ic_survey_off),
-            contentDescription = if (running) "Background GPS is on. Stop it" else "Background GPS is off. Start it",
-            tint = if (running) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            painterResource(if (recording) R.drawable.ic_survey else R.drawable.ic_survey_off),
+            contentDescription = if (recording) "Recording ${kinds(prefs)}. Pause it" else "Recording is paused. Go on",
+            tint = if (recording) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
 
 /**
- * Everything about the background GPS and the survey that happens without being asked for:
- * starting the service when the app comes on screen, the explanation shown once, and the
- * suggestion about Android's Wi-Fi scan limit. It draws nothing unless a dialog is due.
+ * Everything about the survey that happens without being asked for: recording while the app is
+ * on screen, the explanation shown once, and the suggestion about Android's Wi-Fi scan limit.
+ * It draws nothing unless a dialog is due.
  *
  * @param active false while the GPS gate is showing: nothing starts and nothing is asked
  */
@@ -121,30 +125,20 @@ fun SurveyHost(active: Boolean) {
     val context = LocalContext.current
     val prefs by survey.settings.state.collectAsStateWithLifecycle()
 
-    // Permissions and the scan limit change outside the app: looked at again on every return.
-    var returns by remember { mutableIntStateOf(0) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        returns++
+    LifecycleStartEffect(active) {
         if (active) survey.appVisible()
+        onStopOrDispose { survey.appHidden() }
     }
-    LaunchedEffect(active) { if (active) survey.appVisible() }
+    // The scan limit changes outside the app: looked at again on every return.
+    var returns by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { returns++ }
     if (!active) return
 
-    val canRun = remember(returns) { survey.canRun }
     val throttled = remember(returns, prefs.wifi) { survey.wifiThrottled }
 
-    // The service is running by the time this is answered; started once more, its notification shows.
-    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        survey.ensureRunning()
-    }
-
     when {
-        // Without the precise position there is nothing to explain yet.
-        !canRun -> Unit
-        !prefs.introSeen -> SurveyIntroDialog(sendAtFirst = prefs.recording) { send ->
+        !prefs.introSeen -> SurveyIntroDialog(sendAtFirst = prefs.wanted) { send ->
             survey.settings.update { it.introAnswered(send) }
-            survey.ensureRunning()
-            if (!survey.hasNotificationPermission) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         ThrottleHint.due(prefs.useDays.count, prefs.wifi, throttled, prefs.throttleHintDay) -> {
             // Either answer starts the count of days until the next reminder.
@@ -162,10 +156,10 @@ fun SurveyHost(active: Boolean) {
 }
 
 /**
- * Shown once, when the map is first reached with the position allowed: what the app does with
- * the GPS, and the question whether towers and networks are to be recorded and sent to BeaconDB
- * and OpenCelliD. The switch that answers it is on to begin with. Nothing runs before
- * "Continue", and the dialog cannot be left any other way.
+ * Shown once, when the map is first reached with the position allowed: the question whether
+ * towers and networks are to be recorded and sent to BeaconDB and OpenCelliD. The switch that
+ * answers it is on to begin with. Nothing is recorded before "Continue", and the dialog cannot
+ * be left any other way.
  *
  * @param sendAtFirst where the switch stands when the dialog opens
  */
@@ -175,7 +169,7 @@ private fun SurveyIntroDialog(sendAtFirst: Boolean, onAnswer: (send: Boolean) ->
     var send by rememberSaveable { mutableStateOf(sendAtFirst) }
     AlertDialog(
         onDismissRequest = {},
-        title = { Text("An exact position, and a way to help") },
+        title = { Text("Do you want to help two public projects?") },
         text = {
             // On an ordinary phone all of it shows at once. Where it does not fit, the text scrolls and
             // the switch stays in view: nobody should say yes to something they have not seen.
@@ -185,9 +179,12 @@ private fun SurveyIntroDialog(sendAtFirst: Boolean, onAnswer: (send: Boolean) ->
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        "Still There is of little use with a vague position, so it keeps the GPS running: while " +
-                            "you use it, and in the background in between. That costs battery."
+                        "While Still There is on screen, it can note which cell towers and Wi-Fi networks your " +
+                            "phone hears where, and send that on. With it, other devices find out where they are " +
+                            "without GPS."
                     )
+                    Text("• $ABOUT_BEACONDB")
+                    Text("• $ABOUT_OPENCELLID")
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             painterResource(R.drawable.ic_survey),
@@ -195,20 +192,13 @@ private fun SurveyIntroDialog(sendAtFirst: Boolean, onAnswer: (send: Boolean) ->
                             tint = MaterialTheme.colorScheme.primary,
                         )
                         Text(
-                            "This button in the corner of the map stops it. So does “Stop” in the notification.",
+                            "This button in the corner of the map pauses the recording.",
                             modifier = Modifier.padding(start = 12.dp),
                         )
                     }
-                    Text("Do you want to help two public projects?", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "The app can note which cell towers and Wi-Fi networks your phone hears where, and send " +
-                            "that on. With it, other devices find out where they are without GPS."
-                    )
-                    Text("• $ABOUT_BEACONDB")
-                    Text("• $ABOUT_OPENCELLID")
                     Text(WHAT_IS_SENT, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
-                        "OpenCelliD also needs an access token. You can add it in the menu under “GPS and survey”, " +
+                        "OpenCelliD also needs an access token. You can add it in the menu under “Cell towers and Wi-Fi”, " +
                             "and change your answer there.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -285,7 +275,7 @@ private fun ThrottleDialog(developerOptionsOn: Boolean, onOpen: () -> Unit, onDi
                 Text("With the limit switched off, it looks every 10 seconds.")
                 Text(throttleSteps(developerOptionsOn))
                 Text(
-                    "You find this again in the menu, under “GPS and survey”.",
+                    "You find this again in the menu, under “Cell towers and Wi-Fi”.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -296,20 +286,18 @@ private fun ThrottleDialog(developerOptionsOn: Boolean, onOpen: () -> Unit, onDi
     )
 }
 
-/** Opened from the menu: the background GPS, what is recorded, the OpenCelliD token, and how it is going. */
+/** Opened from the menu: what is recorded, the OpenCelliD token, and how it is going. */
 @Composable
 fun SurveySettingsDialog(onDismiss: () -> Unit) {
     val survey = rememberSurvey()
     val context = LocalContext.current
     val prefs by survey.settings.state.collectAsStateWithLifecycle()
     val status by survey.status.collectAsStateWithLifecycle()
-    val running by survey.running.collectAsStateWithLifecycle()
     val onWifi by survey.onWifi.collectAsStateWithLifecycle()
 
     var returns by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { returns++ }
     LaunchedEffect(Unit) { survey.refreshStatus() }
-    val canRun = remember(returns) { survey.canRun }
     val throttled = remember(returns) { survey.wifiThrottled }
     val wifiCanScan = remember(returns) { survey.wifiCanScan }
     val developerOptionsOn = remember(returns) { survey.developerOptionsOn }
@@ -327,23 +315,11 @@ fun SurveySettingsDialog(onDismiss: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = close,
-        title = { Text("GPS and survey") },
+        title = { Text("Cell towers and Wi-Fi") },
         text = {
             // Switches and token first, the explanation after: this is opened to change something.
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SwitchRow(
-                    title = "GPS in the background",
-                    note = when {
-                        !canRun -> "Needs the permission for your precise location."
-                        running -> "Running: the position is exact the moment you look at the phone. It costs battery."
-                        else -> "Off until the app is next started. The GPS runs only while the app is on screen."
-                    },
-                    checked = prefs.background && canRun,
-                    enabled = canRun,
-                    onChange = { on -> if (on) survey.start() else survey.stop() },
-                )
-
-                Text("Record along the way", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp))
+                Text("Record while the app is on screen", style = MaterialTheme.typography.titleSmall)
                 SwitchRow(
                     title = "Wi-Fi networks",
                     note = if (prefs.wifi && !wifiCanScan) "Wi-Fi is switched off on this phone, so none are heard." else "Sent to BeaconDB.",
@@ -356,9 +332,9 @@ fun SurveySettingsDialog(onDismiss: () -> Unit) {
                     checked = prefs.cells,
                     onChange = { on -> survey.settings.update { it.copy(cells = on) } },
                 )
-                if (prefs.recording && !running) {
+                if (prefs.wanted && prefs.paused) {
                     Text(
-                        "Nothing is recorded while the GPS in the background is off.",
+                        "Paused with the button on the map, until the app is next started.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -436,12 +412,15 @@ fun SurveySettingsDialog(onDismiss: () -> Unit) {
 data class StatusLine(val text: String, val problem: Boolean = false)
 
 /**
- * What the settings say under the switches. Nothing while nothing was ever recorded.
+ * What the settings say about how it is going. Nothing while nothing was ever recorded.
  *
  * @param onWifi the phone reaches the internet over Wi-Fi right now
  */
 fun statusLines(prefs: SurveyPrefs, status: SurveyStatus, emulator: Boolean, onWifi: Boolean): List<StatusLine> {
     val lines = ArrayList<StatusLine>()
+    if (status.wifiToday > 0) {
+        lines += StatusLine(if (status.wifiToday == 1) "1 Wi-Fi network seen today." else "${status.wifiToday} Wi-Fi networks seen today.")
+    }
     if (status.waiting > 0 || prefs.sent > 0) {
         lines += StatusLine("${scans(status.waiting.toLong())} waiting to be sent, ${prefs.sent} sent so far.")
     }
@@ -484,12 +463,11 @@ private fun SwitchRow(
     note: String,
     checked: Boolean,
     onChange: (Boolean) -> Unit,
-    enabled: Boolean = true,
 ) {
     Row(
         Modifier
             .fillMaxWidth()
-            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -497,6 +475,6 @@ private fun SwitchRow(
             Text(title, style = MaterialTheme.typography.bodyLarge)
             Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }

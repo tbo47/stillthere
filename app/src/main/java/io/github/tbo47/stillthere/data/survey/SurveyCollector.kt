@@ -29,15 +29,16 @@ import io.github.tbo47.stillthere.core.survey.SurveyRules
 import io.github.tbo47.stillthere.core.survey.WifiSeen
 
 /**
- * Listens for cell towers and Wi-Fi networks while the background service runs, and hands
- * every scan worth keeping to [onReport].
+ * Listens for cell towers and Wi-Fi networks between [start] and [stop], and hands every scan
+ * worth keeping to [onReport].
  *
  * Nothing here runs on a timer. Each satellite fix is the occasion to ask for a scan, if the
  * phone has moved on since the last scan that was kept ([ScanPacer]); the answer gets the
- * position the phone has when it arrives. So without a good fix – indoors, in a pocket that
- * hears no satellites – nothing is scanned and nothing recorded, and standing still costs nothing.
+ * position the phone has when it arrives. So without a good fix – indoors, say – nothing is
+ * scanned and nothing recorded, and standing still costs nothing. Where the last kept scan was
+ * taken is remembered over a [stop]: looking at the phone again on the same spot records nothing.
  *
- * Everything is called on the main thread: [onFix] by the service, the answers by the system.
+ * Everything is called on the main thread: [onFix] by the controller, the answers by the system.
  */
 class SurveyCollector(private val context: Context, private val onReport: (Report) -> Unit) {
     private val wifiManager: WifiManager? = context.getSystemService(WifiManager::class.java)
@@ -50,13 +51,12 @@ class SurveyCollector(private val context: Context, private val onReport: (Repor
             null
         }
 
-    var wifiOn = false
-    var cellsOn = false
+    private var wifiOn = false
+    private var cellsOn = false
 
     private val wifiPacer = ScanPacer(SurveyRules.WIFI_MIN_DISTANCE_M)
     private val cellPacer = ScanPacer(SurveyRules.CELL_MIN_DISTANCE_M)
     private var fix: Location? = null
-    private var listening = false
 
     /** Android announces every finished Wi-Fi scan, whoever asked for it. */
     private val scanReceiver = object : BroadcastReceiver() {
@@ -70,16 +70,18 @@ class SurveyCollector(private val context: Context, private val onReport: (Repor
         override fun onCellInfo(cells: MutableList<CellInfo>) = onCells(cells)
     }
 
-    fun start() {
-        if (listening) return
+    /** Begins to listen, for [wifi] networks, [cells] or both. Every start is followed by a [stop]. */
+    fun start(wifi: Boolean, cells: Boolean) {
         context.registerReceiver(scanReceiver, IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION))
-        listening = true
+        wifiOn = wifi
+        cellsOn = cells
     }
 
+    /** From here on nothing is recorded, not even the answer to a scan that was still asked for. */
     fun stop() {
-        if (!listening) return
         context.unregisterReceiver(scanReceiver)
-        listening = false
+        wifiOn = false
+        cellsOn = false
     }
 
     /** Whether Android limits how often this app may scan for Wi-Fi networks. */
@@ -91,7 +93,7 @@ class SurveyCollector(private val context: Context, private val onReport: (Repor
         }
 
     /** A fix of the satellite receiver: remembered for the answers, and the moment to ask. */
-    @SuppressLint("MissingPermission") // the service only runs with the precise location; a refusal is caught
+    @SuppressLint("MissingPermission") // there is no fix without the precise location; a refusal is caught
     fun onFix(location: Location) {
         // A position somebody made up would put real towers in the wrong place.
         if (location.isMock) return
@@ -111,7 +113,7 @@ class SurveyCollector(private val context: Context, private val onReport: (Repor
                 telephony.requestCellInfoUpdate(context.mainExecutor, cellCallback)
             }
         } catch (_: SecurityException) {
-            // The permission was taken away while the service runs.
+            // The permission was taken away this very moment.
         } catch (_: UnsupportedOperationException) {
             // No mobile radio after all.
         }
