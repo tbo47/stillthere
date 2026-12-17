@@ -1,3 +1,7 @@
+<p align="center">
+  <a href="https://tbo47.github.io/"><img src="https://img.shields.io/badge/created_by-tbo47-blue.svg" alt="Created by tbo47"></a>
+</p>
+
 # Still There
 
 An Android app to keep the shops, restaurants or cafes on

@@ -57,8 +57,9 @@ networks whose name ends in "_nomap" are never recorded.
 where the link leads (a request for headers only), so that the final address can be stored. That
 server sees your IP address.
 
-**Reading signs with AI (optional, off by default).** If you switch on the AI button and take a
-photo of a sign:
+**Reading signs with AI (optional).** The app shows an AI button on each place; you can hide it in
+the app's menu. No photo is read or sent until you tap the button, choose one of the methods below
+(the app asks the first time) and take a photo of a sign:
 
 - With the on-device methods (Gemini Nano, ML Kit text recognition), the photo is processed on
   your phone and is not sent anywhere. Google's ML Kit sends Google technical usage metrics

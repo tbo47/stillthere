@@ -2329,6 +2329,14 @@ Without it the app cannot log in: the upload dialog and the menu show these inst
 of the "Log in" button, and uploading is not possible. Everything else works. For the sandbox, register on master.apis.dev.openstreetmap.org instead (it has
 its own accounts) and add `osm.server=dev`.
 
+**Never install a sandbox build and a live build over each other.** Both have the same application
+id, so they share the database, the pending edits and the stored login, and nothing in them says
+which server they came from: an invented POI still waiting from the sandbox would be uploaded to
+the live map. Use an emulator for the sandbox. Uninstalling in between may not be enough, because
+Android's backup can bring the database back; clear the app's storage after installing the other
+build, before using it. And take `osm.server=dev` out of `local.properties` again before building a release: it applies to every
+build type. The menu shows "OSM sandbox server" next to the version in a sandbox build.
+
 **Flow.**
 
 1. Generate a random `code_verifier` (48 random bytes, base64url without padding) and a random
@@ -3299,11 +3307,33 @@ permission and the location switched off:
 On a phone with Google Play services, Google's own warning "No location access" may lie over the
 dialog for a moment after the location is switched off.
 
-**Not yet verified: logging in and uploading for real – including a real deletion, creation and
-move.** That needs an OAuth client id and an OSM account. The requests and the decisions around
-conflicts, removals, new objects and moves are covered by `OsmApiTest` and `UploaderTest`
-against a fake server; of the login redirect only two failures have been run (see above), not
-a login that succeeds. Test first with `osm.server=dev`.
+**Not yet verified: a login that succeeds, and an upload that is accepted – including a real
+deletion, creation and move.** As of 2026-12-17 nothing has been written to an OSM server by the
+app, neither the sandbox nor the live one, in any run recorded here. The requests and the
+decisions around conflicts, removals, new objects and moves are covered by `OsmApiTest` and
+`UploaderTest` against a fake server.
+
+Run against the real sandbox without an account (2026-12-17, `osm.server=dev`, a made-up client
+id, read-only emulator):
+
+- the places of the sandbox are downloaded and shown;
+- an upload with an invalid token: the server refuses it, the app says "OpenStreetMap did not
+  accept the login. Please log in again.", the stored login is gone, the edit is still there, and
+  the upload dialog offers "Log in" again;
+- "Log in" opens the sandbox's own site in a browser tab.
+
+What is left, in this order. It needs an account on the sandbox and an OAuth application
+registered there (see [OpenStreetMap login](#openstreetmap-login), also for why the sandbox build
+belongs on an emulator and not on the phone used for the live map):
+
+1. Sandbox: log in from the upload dialog; the dialog shows the name by itself.
+2. Sandbox, one upload each, the result compared with `GET /api/0.6/node/<id>` (a deleted node
+   answers 410): a confirmed POI, changed tags, a new POI, that POI moved, that POI deleted.
+3. Sandbox: the removal and the move of a node that a way uses (the first must end as `was:…`
+   tags, the second must be refused), and a POI changed on the website after the app downloaded
+   it (409, then merged, or the user's choice).
+4. Live, on a phone: log in, then the same kinds of edit, each a true one found on the street. Test
+   edits do not belong on the live map. Look at each changeset on openstreetmap.org afterwards.
 
 **Not yet verified: the placing mode under a real finger.** On the emulator the map was dragged
 with single-finger swipes and zoomed with the mouse wheel; a pinch, and placing a pin while
@@ -3870,3 +3900,10 @@ Still There is licensed under Apache-2.0, see [LICENSE](LICENSE).
   `MainViewModel.needsLogin`, `lookingAround`, `lookAround`, the `active` parameter of
   `rememberGpsGate`, the login condition of `AutoDownload`. See [Logging in](#logging-in).
   Unit tests pass; checked on the emulator.
+- **2026-12-17** – `PRIVACY.md` no longer says the AI reader is off by default: the AI button is
+  shown by default (since 2026-12-16), but no photo is read or sent until the user taps it,
+  chooses a method and takes one. No change in the app.
+- **2026-12-17** – First run against the real OSM sandbox, without an account: download, a refused
+  upload and the way to the login page work. A login that succeeds and an accepted upload are still
+  open; the steps are listed under [What has been verified](#what-has-been-verified). Added the
+  warning about mixing sandbox and live builds. No change in the app.
