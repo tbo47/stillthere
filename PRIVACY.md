@@ -72,6 +72,33 @@ photo of a sign:
 The app never sends your contacts, phone number, files or photos you did not take in the app.
 All connections use HTTPS.
 
+## Deleting your account and data
+
+The app has no account of its own and the developer keeps no data about you, so there is nothing
+held by the developer to delete. Your data is in the following places, and you can delete it
+yourself:
+
+- **On your phone.** "Log out" in the app's settings removes your OpenStreetMap login from the
+  phone. Clearing the app's storage in Android's settings, or uninstalling the app, deletes
+  everything the app stored: login, map data, edits not yet uploaded, survey scans waiting to be
+  sent and settings (including an OpenCelliD token or Anthropic API key).
+- **The app's access to your OpenStreetMap account.** Logging out does not withdraw the access
+  you granted. To do that, revoke "Still There" in your OpenStreetMap settings under
+  [OAuth 2 applications](https://www.openstreetmap.org/oauth2/authorized_applications).
+- **Your OpenStreetMap account.** It is an account with the OpenStreetMap Foundation, not with
+  this app. You can delete it on openstreetmap.org under
+  [My Settings → Delete Account](https://www.openstreetmap.org/account/deletion). As with any
+  OpenStreetMap editor, the map edits you uploaded stay on OpenStreetMap after the account is
+  deleted, shown under an anonymous name instead of your user name; see the
+  [OpenStreetMap Foundation privacy policy](https://osmfoundation.org/wiki/Privacy_Policy).
+- **Survey data sent to BeaconDB.** It is sent without any name, account or device identifier,
+  so it cannot be linked back to you or picked out for deletion.
+- **OpenCelliD and Anthropic.** Data sent with your own OpenCelliD token or Anthropic API key
+  belongs to your account with that service; ask that service to delete it.
+
+If you have a question or a request about deleting your data, open an issue at
+<https://github.com/tbo47/stillthere/issues>.
+
 ## Children
 
 The app is not directed at children under 13.
