@@ -15,6 +15,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.tbo47.stillthere.AppContainer
 import io.github.tbo47.stillthere.core.ai.ExtractedPoi
 import io.github.tbo47.stillthere.core.ai.PoiTagApplier
+import io.github.tbo47.stillthere.core.ai.SignName
 import io.github.tbo47.stillthere.core.links.Links
 import io.github.tbo47.stillthere.core.links.QrContent
 import io.github.tbo47.stillthere.core.nsi.NsiIndex
@@ -890,7 +891,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
                     aiScan = null
                     return@launch
                 }
-                aiScan = AiScanUiState.Review(poiKey, poi, extracted)
+                aiScan = AiScanUiState.Review(poiKey, poi, withNameInMapCase(extracted, poi.position))
             } catch (e: IOException) {
                 aiScan = AiScanUiState.Error(poiKey, describe(e))
             } catch (e: Exception) {
@@ -899,6 +900,17 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
                 if (!bitmap.isRecycled) bitmap.recycle()
             }
         }
+    }
+
+    /**
+     * A name the sign prints in capitals, as a map writes it ([SignName]), before it is shown for
+     * review. The brands and the spelling rules are those of the place the POI is at.
+     */
+    private suspend fun withNameInMapCase(extracted: ExtractedPoi, at: LatLon): ExtractedPoi {
+        val name = extracted.name?.takeIf(SignName::isAllCapitals) ?: return extracted
+        val brands = repository.nsiAt(at.lat, at.lon)
+        val country = repository.countryAt(at.lat, at.lon)
+        return extracted.copy(name = SignName.fromCapitals(name, country, brands::spelling))
     }
 
     fun retakeAiPhoto() {

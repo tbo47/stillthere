@@ -34,49 +34,68 @@ import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.BackgroundLayer
 import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.RasterLayer
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.android.style.sources.RasterSource
+import org.maplibre.android.style.sources.TileSet
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.Point
 import java.time.LocalDate
 
-/** Raster base maps. Tiles above zoom 19 do not exist; the map stretches the last level. */
-private const val STYLE_JSON = """
-{
-  "version": 8,
-  "sources": {
-    "osm": {
-      "type": "raster",
-      "tiles": ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
-      "tileSize": 256,
-      "maxzoom": 19
-    },
-    "imagery": {
-      "type": "raster",
-      "tiles": ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
-      "tileSize": 256,
-      "maxzoom": 19
-    }
-  },
-  "layers": [
-    {"id": "background", "type": "background", "paint": {"background-color": "#e9e5dc"}},
-    {"id": "osm", "type": "raster", "source": "osm"},
-    {"id": "imagery", "type": "raster", "source": "imagery", "layout": {"visibility": "none"}}
-  ]
-}
-"""
+/**
+ * The street map: OpenFreeMap's "Bright" style, vector tiles made from OpenStreetMap data. The
+ * asset is an unchanged copy of https://tiles.openfreemap.org/styles/bright; tiles, fonts and
+ * icons come from the addresses in it. Vector tiles end at zoom 14 and are drawn sharp at any
+ * zoom above.
+ *
+ * A copy and not the address: the app's own markers are layers of this style, so with a style
+ * that has to be fetched they would be missing for as long as it cannot be (a first start
+ * without a connection). And a change on the server cannot break an installed app.
+ *
+ * Not their "Liberty" style: it raises the buildings in 3D, and even seen from straight above
+ * their walls lean over the streets and their roofs stand beside the ground plan, which is what
+ * a POI is placed by.
+ */
+private const val STYLE_ASSET = "map/bright.json"
 
-const val ATTRIBUTION_OSM = "© OpenStreetMap contributors"
+/** Aerial imagery, raster. Tiles above zoom 19 do not exist; the map stretches the last level. */
+private const val IMAGERY_TILES =
+    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+private const val IMAGERY_TILE_SIZE = 256
+private const val IMAGERY_MAX_ZOOM = 19f
+
+/** The wording OpenFreeMap asks for where the library's own attribution is not shown. */
+const val ATTRIBUTION_STREET_MAP = "OpenFreeMap © OpenMapTiles Data from OpenStreetMap"
 const val ATTRIBUTION_IMAGERY = "Imagery © Esri, Maxar, Earthstar Geographics"
 
 private const val MAX_ZOOM = 21.0
 private const val WORLD_ZOOM = 1.0
 /** Zoomed out further than this, the first fix also zooms in to street level. */
 private const val STREET_LEVEL_ZOOM = 14.0
+/** How far from a whole zoom level the app keeps the camera, see [offWholeZoom]. */
+private const val ZOOM_NUDGE = 0.001
+
+/**
+ * The zoom to give the camera instead of [zoom]: the same, unless it is a whole level.
+ *
+ * MapLibre chooses the tiles by the whole part of the zoom. While it animates a move that keeps
+ * the zoom, it computes the zoom anew for every frame, and at a whole level a rounding error
+ * puts some frames just below it. The map then changes its set of tiles from frame to frame and
+ * drops the downloads under way each time: with every step of the walk while it follows the
+ * device, as the default zoom is a whole level. A street map tile is large (1 MB in a city
+ * centre), so on a slow connection it would start over and over and might never arrive.
+ */
+private fun offWholeZoom(zoom: Double): Double {
+    val whole = Math.rint(zoom)
+    if (kotlin.math.abs(zoom - whole) >= ZOOM_NUDGE) return zoom
+    return if (whole + ZOOM_NUDGE <= MAX_ZOOM) whole + ZOOM_NUDGE else whole - ZOOM_NUDGE
+}
 
 /** What the map tells its owner. Each is called on the main thread. */
 class MapCallbacks(
@@ -197,6 +216,10 @@ private class MapHolder(
     private var map: MapLibreMap? = null
     private var style: Style? = null
     private val addedIcons = HashSet<String>()
+    /** The layers of the street map that it shows, all but its background. */
+    private var streetLayers: List<String> = emptyList()
+    /** What the loaded style currently shows; null until it has been told. */
+    private var shownSatellite: Boolean? = null
 
     private var follow: LatLon? = null
     private var pendingFocus: MapFocus? = null
@@ -225,7 +248,7 @@ private class MapHolder(
             map = m
             m.cameraPosition = CameraPosition.Builder()
                 .target(initialCenter?.let { LatLng(it.lat, it.lon) } ?: LatLng(25.0, 0.0))
-                .zoom(if (initialCenter != null) initialZoom else WORLD_ZOOM)
+                .zoom(if (initialCenter != null) offWholeZoom(initialZoom) else WORLD_ZOOM)
                 .build()
             m.setMaxZoomPreference(MAX_ZOOM)
             m.uiSettings.apply {
@@ -280,7 +303,24 @@ private class MapHolder(
                 start.target?.let { callbacks.onCameraIdle(LatLon(it.latitude, it.longitude), start.zoom) }
             }
             applyFocus()
-            m.setStyle(Style.Builder().fromJson(STYLE_JSON)) { loaded ->
+            val streetMap = context.assets.open(STYLE_ASSET).bufferedReader().use { it.readText() }
+            m.setStyle(Style.Builder().fromJson(streetMap)) { loaded ->
+                streetLayers = loaded.layers
+                    .filter { it !is BackgroundLayer && it.visibility.value != Property.NONE }
+                    .map { it.id }
+                // Above the whole street map, labels included, and below what the app draws.
+                loaded.addSource(
+                    RasterSource(
+                        SOURCE_IMAGERY,
+                        TileSet("2.1.0", IMAGERY_TILES).apply { maxZoom = IMAGERY_MAX_ZOOM },
+                        IMAGERY_TILE_SIZE,
+                    )
+                )
+                loaded.addLayer(
+                    RasterLayer(LAYER_IMAGERY, SOURCE_IMAGERY)
+                        .withProperties(PropertyFactory.visibility(Property.NONE))
+                )
+                shownSatellite = null
                 loaded.addSource(GeoJsonSource(SOURCE_GPS))
                 loaded.addSource(GeoJsonSource(SOURCE_POIS))
                 loaded.addLayer(
@@ -312,9 +352,12 @@ private class MapHolder(
         val m = map ?: return
         if (position == null) return
         val target = LatLng(position.lat, position.lon)
-        val zoomIn = m.cameraPosition.zoom < STREET_LEVEL_ZOOM
+        val zoom = m.cameraPosition.zoom
+        val zoomIn = zoom < STREET_LEVEL_ZOOM
+        // Also takes the camera off a whole level that a gesture left it on.
+        val steady = offWholeZoom(if (zoomIn) MainViewModel.DEFAULT_ZOOM else zoom)
         val update =
-            if (zoomIn) CameraUpdateFactory.newLatLngZoom(target, MainViewModel.DEFAULT_ZOOM)
+            if (steady != zoom) CameraUpdateFactory.newLatLngZoom(target, steady)
             else CameraUpdateFactory.newLatLng(target)
         if (first || zoomIn) m.moveCamera(update) else m.animateCamera(update, FOLLOW_ANIMATION_MS)
     }
@@ -329,7 +372,7 @@ private class MapHolder(
         val m = map ?: return
         val order = pendingFocus ?: return
         pendingFocus = null
-        val zoom = maxOf(m.cameraPosition.zoom, order.minZoom)
+        val zoom = offWholeZoom(maxOf(m.cameraPosition.zoom, order.minZoom))
         val target = LatLng(order.position.lat, order.position.lon)
         m.animateCamera(CameraUpdateFactory.newLatLngZoom(target, zoom), FOCUS_ANIMATION_MS)
     }
@@ -347,9 +390,16 @@ private class MapHolder(
         val s = style ?: return
         if (!s.isFullyLoaded) return
 
-        s.getLayer("imagery")?.setProperties(
-            PropertyFactory.visibility(if (satellite) Property.VISIBLE else Property.NONE)
-        )
+        if (shownSatellite != satellite) {
+            shownSatellite = satellite
+            s.getLayer(LAYER_IMAGERY)?.setProperties(
+                PropertyFactory.visibility(if (satellite) Property.VISIBLE else Property.NONE)
+            )
+            // Hidden under the imagery, the street map would still be downloaded and drawn. Its
+            // background stays, as the colour of the imagery that has not arrived yet.
+            val street = PropertyFactory.visibility(if (satellite) Property.NONE else Property.VISIBLE)
+            streetLayers.forEach { s.getLayer(it)?.setProperties(street) }
+        }
 
         val gpsFeatures = listOfNotNull(gps).map { Feature.fromGeometry(Point.fromLngLat(it.lon, it.lat)) }
         s.getSourceAs<GeoJsonSource>(SOURCE_GPS)?.setGeoJson(FeatureCollection.fromFeatures(gpsFeatures))
@@ -424,10 +474,13 @@ private class MapHolder(
     }
 
     private companion object {
-        const val SOURCE_GPS = "gps"
-        const val SOURCE_POIS = "pois"
-        const val LAYER_GPS = "gps"
-        const val LAYER_POIS = "pois"
+        // Names no layer or source of the street map's style has.
+        const val SOURCE_IMAGERY = "stillthere-imagery"
+        const val LAYER_IMAGERY = "stillthere-imagery"
+        const val SOURCE_GPS = "stillthere-gps"
+        const val SOURCE_POIS = "stillthere-pois"
+        const val LAYER_GPS = "stillthere-gps"
+        const val LAYER_POIS = "stillthere-pois"
         const val PROP_ICON = "icon"
         const val PROP_KEY = "key"
         const val PROP_SORT = "sort"

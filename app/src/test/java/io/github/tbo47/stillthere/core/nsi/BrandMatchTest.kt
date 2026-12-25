@@ -39,6 +39,47 @@ class BrandMatchTest {
     private fun keys(match: BrandMatch?) = match!!.changes.map { it.key }
 
     @Test
+    fun aNameReadInCapitalsIsWrittenLikeTheBrand() {
+        val brands = NsiIndex.load(
+            sequenceOf(
+                """{"format":1,"matchGroups":{}}""",
+                """{"n":"KBO","k":"shop","v":"furniture","t":{"brand":"KBO","brand:wikidata":"Q1","name":"KBO","shop":"furniture"},"i":["001"]}""",
+                """{"n":"Frigo Roi","k":"shop","v":"frozen_food","t":{"brand":"Frigo Roi","brand:wikidata":"Q2","name":"Frigo Roi","shop":"frozen_food"},"i":["001"]}""",
+                """{"n":"Crédit Fermier","k":"amenity","v":"bank","t":{"amenity":"bank","brand":"Crédit Fermier","brand:wikidata":"Q3","name":"Crédit Fermier"},"i":["001"]}""",
+                """{"n":"Crédit Fermier","k":"amenity","v":"atm","t":{"amenity":"atm","brand":"Crédit Fermier","brand:wikidata":"Q3"},"i":["001"]}""",
+                """{"n":"Chez Lulu’s","k":"amenity","v":"cafe","t":{"amenity":"cafe","brand":"Chez Lulu’s","brand:wikidata":"Q4","name":"Chez Lulu’s"},"i":["001"]}""",
+                """{"n":"La Poste Bleue","k":"amenity","v":"post_office","t":{"amenity":"post_office","operator":"La Poste Bleue","operator:wikidata":"Q5"},"i":["001"],"o":1}""",
+                """{"n":"T.O.C.","k":"shop","v":"clothes","t":{"brand":"T.O.C.","brand:wikidata":"Q6","name":"T.O.C.","shop":"clothes"},"i":["001"]}""",
+                """{"n":"Burger Bros","k":"amenity","v":"fast_food","t":{"amenity":"fast_food","brand":"Burger Bros","brand:wikidata":"Q7","name":"Burger Bros"},"i":["001"],"m":["burger brothers"]}""",
+                """{"n":"Aldo","k":"shop","v":"shoes","t":{"brand":"Aldo","brand:wikidata":"Q8","name":"Aldo","shop":"shoes"},"i":["001"]}""",
+                """{"n":"ALDO","k":"shop","v":"supermarket","t":{"brand":"ALDO","brand:wikidata":"Q9","name":"ALDO","shop":"supermarket"},"i":["001"]}""",
+                """{"n":"Far Away Mart","k":"shop","v":"supermarket","t":{"brand":"Far Away Mart","brand:wikidata":"Q10","name":"Far Away Mart","shop":"supermarket"},"i":["us"]}""",
+            ),
+            codes = setOf("001", "fr"),
+            lat = 48.85,
+            lon = 2.35,
+        )
+        // Only the capitals differ, and what goes with them: accents, the form of the apostrophe.
+        assertEquals("KBO", brands.spelling("KBO"))
+        assertEquals("Frigo Roi", brands.spelling("FRIGO ROI"))
+        assertEquals("Crédit Fermier", brands.spelling("CREDIT FERMIER"))
+        assertEquals("Crédit Fermier", brands.spelling("CRÉDIT FERMIER"))
+        assertEquals("Chez Lulu’s", brands.spelling("CHEZ LULU'S"))
+        assertEquals("by its operator", "La Poste Bleue", brands.spelling("LA POSTE BLEUE"))
+        // In capitals in the index too, though not letter for letter: it stays as it was read.
+        assertEquals("TOC", brands.spelling("TOC"))
+        assertEquals("two brands, two spellings", "ALDO", brands.spelling("ALDO"))
+        // Written with other punctuation, or another name of the brand: nothing to go by.
+        assertNull(brands.spelling("FRIGO-ROI"))
+        assertNull(brands.spelling("BURGER BROTHERS"))
+        // Not a name of the index, or not here.
+        assertNull(brands.spelling("BOULANGERIE MARTIN"))
+        assertNull(brands.spelling("FRIGO"))
+        assertNull(brands.spelling("FAR AWAY MART"))
+        assertNull(brands.spelling(""))
+    }
+
+    @Test
     fun theDeprecatedShopOrganicFitsAnyOrganicShopAndIsReplaced() {
         val tags = mapOf("shop" to "organic", "name" to "Vert Bio")
         val match = index.match(tags)!!

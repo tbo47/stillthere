@@ -182,6 +182,15 @@ class NsiTest {
     }
 
     @Test
+    fun aRealBrandReadInCapitalsGetsItsSpelling() {
+        assertEquals("Picard", paris.spelling("PICARD"))
+        assertEquals("Carrefour City", paris.spelling("CARREFOUR CITY"))
+        assertEquals("Crédit Agricole", paris.spelling("CREDIT AGRICOLE"))
+        assertNull(paris.spelling("PHARMACIE DE L'EGLISE"))
+        assertNull(austin.spelling("PICARD"))
+    }
+
+    @Test
     fun aShopTaggedWithTheDeprecatedShopOrganicIsRecognised() {
         val match = paris.match(mapOf("shop" to "organic", "name" to "Bio c' Bon"))
         assertEquals("Bio C' Bon", match!!.item.displayName)

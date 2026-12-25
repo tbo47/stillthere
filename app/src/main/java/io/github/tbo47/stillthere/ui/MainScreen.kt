@@ -227,7 +227,7 @@ fun MainScreen(
                 Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
                     snackbar()
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                        Attribution(if (satellite) ATTRIBUTION_IMAGERY else ATTRIBUTION_OSM)
+                        Attribution(if (satellite) ATTRIBUTION_IMAGERY else ATTRIBUTION_STREET_MAP)
                         Spacer(Modifier.weight(1f))
                         if (placement == null) {
                             SmallFloatingActionButton(

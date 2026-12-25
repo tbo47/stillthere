@@ -14,7 +14,17 @@ object PoiLabel {
         val raw = PoiKind.mainKey(tags) ?: return "Object"
         val key = PoiKind.clearPrefix(raw)
         val value = tags[raw].orEmpty()
-        return socialFacility(key, value, tags) ?: typeOf(key, value)
+        return socialFacility(key, value, tags) ?: nailSalon(key, value, tags) ?: typeOf(key, value)
+    }
+
+    /**
+     * `shop=beauty` is any beauty salon, and `beauty` lists what is done there. One where that is
+     * nails and nothing else is a nail salon; null for the others.
+     */
+    private fun nailSalon(key: String, value: String, tags: Map<String, String>): String? {
+        if (key != "shop" || value.substringBefore(';').trim() != "beauty") return null
+        val services = tags["beauty"].orEmpty().split(';').map { it.trim() }.filter { it.isNotEmpty() }
+        return if (services == listOf("nails")) "Nail salon" else null
     }
 
     /**

@@ -1,6 +1,6 @@
 # Privacy policy – Still There – POI survey
 
-*Last updated: 17 December 2026*
+*Last updated: 22 December 2026*
 
 Still There – POI survey ("the app", package `io.github.tbo47.stillthere`) helps OpenStreetMap
 contributors keep shops, restaurants and other places on the map up to date. It is an open-source
@@ -39,9 +39,10 @@ to, uploads your edits. Edits on OpenStreetMap are public and linked to your Ope
 name, as with any OpenStreetMap editor. Your position is not uploaded, only the places you edit.
 See the [OpenStreetMap Foundation privacy policy](https://osmfoundation.org/wiki/Privacy_Policy).
 
-**Map tiles.** The map pictures come from the OpenStreetMap tile servers and, for aerial
-imagery, from Esri (server.arcgisonline.com). Like any website, these servers see your IP
-address and which part of the map is shown.
+**Map tiles.** The street map comes from OpenFreeMap (tiles.openfreemap.org, run by Hyperknot
+Software Kft. in Hungary and delivered through Cloudflare) and aerial imagery from Esri
+(server.arcgisonline.com). Like any website, these servers see your IP address and which part
+of the map is shown. See the [OpenFreeMap privacy policy](https://openfreemap.org/privacy/).
 
 **BeaconDB and OpenCelliD** (only if recording is on; you can turn it off when the app first
 asks, or later in the menu under "Cell towers and Wi-Fi"). The app records only while it is on

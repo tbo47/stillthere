@@ -95,6 +95,24 @@ class PoiTypesTest {
     }
 
     @Test
+    fun aNailSalonIsABeautySalonThatDoesNails() {
+        val nailSalon = mapOf("shop" to "beauty", "beauty" to "nails")
+        for (query in listOf("nail salon", "nails", "manicure", "Manucure", "pédicure", "onglerie")) {
+            val first = PoiTypes.search(query).first()
+            assertEquals(query, "Nail salon", first.label)
+            assertEquals(query, nailSalon, first.tags)
+        }
+        // The main tag alone still means any beauty salon, also among the common choices.
+        val general = mapOf("shop" to "beauty")
+        assertEquals(general, PoiTypes.find("shop=beauty")!!.tags)
+        assertEquals(general, PoiTypes.custom("shop=beauty")!!.tags)
+        assertEquals(general, PoiTypes.COMMON.single { it.tag == "shop=beauty" }.tags)
+        val beauty = PoiTypes.search("beauty").map { it.label }
+        assertEquals("Beauty salon", beauty.first())
+        assertTrue("by the tag value", "Nail salon" in beauty)
+    }
+
+    @Test
     fun searchFindsByLabelValueAndSynonym() {
         assertEquals("shop=bakery", tags("bak").first())
         assertEquals("shop=bakery", tags("Bakery").first())

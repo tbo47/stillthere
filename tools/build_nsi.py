@@ -142,9 +142,12 @@ def expand_template(template, categories):
 
     result = []
     for src in source["items"]:
-        if include and not any(p.search(src["id"]) for p in include):
+        # An entry somebody has just added has no id until NSI's own build gives it one: no
+        # pattern can name it yet.
+        src_id = src.get("id", "")
+        if include and not any(p.search(src_id) for p in include):
             continue
-        if exclude and any(p.search(src["id"]) for p in exclude):
+        if exclude and any(p.search(src_id) for p in exclude):
             continue
         item = json.loads(json.dumps(src))
         item.pop("matchTags", None)

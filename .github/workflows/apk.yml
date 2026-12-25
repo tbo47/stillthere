@@ -1,0 +1,93 @@
+# Builds the signed release APK. Pushing a tag "v<versionName>" publishes it as a GitHub release;
+# "Run workflow" in the Actions tab only builds it. See IMPLEMENTATION.md, "Releases on GitHub".
+name: Release APK
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write   # to create the release
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OSM_CLIENT_ID: ${{ vars.OSM_CLIENT_ID }}
+      SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+      SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+      SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+      SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}   # optional: the store password when empty
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read the version
+        run: |
+          version=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          if [ -z "$version" ]; then
+            echo "::error::Could not read versionName from app/build.gradle.kts."
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME but versionName is $version: the tag must be v$version."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "APK=stillthere-$version.apk" >> "$GITHUB_ENV"
+
+      - name: Check the settings of the repository
+        run: |
+          missing=""
+          [ -n "$SIGNING_KEYSTORE_BASE64" ] || missing="$missing the secret SIGNING_KEYSTORE_BASE64,"
+          [ -n "$SIGNING_STORE_PASSWORD" ] || missing="$missing the secret SIGNING_STORE_PASSWORD,"
+          [ -n "$SIGNING_KEY_ALIAS" ] || missing="$missing the secret SIGNING_KEY_ALIAS,"
+          [ -n "$OSM_CLIENT_ID" ] || missing="$missing the variable OSM_CLIENT_ID,"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing in Settings > Secrets and variables > Actions:${missing%,}. See IMPLEMENTATION.md, \"Releases on GitHub\"."
+            exit 1
+          fi
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25   # toolchainVersion in gradle/gradle-daemon-jvm.properties
+
+      - name: Build
+        run: |
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
+          ./gradlew assembleRelease \
+            -Posm.oauth.clientId="$OSM_CLIENT_ID" \
+            -Psigning.storeFile="$RUNNER_TEMP/release.keystore" \
+            -Psigning.storePassword="$SIGNING_STORE_PASSWORD" \
+            -Psigning.keyAlias="$SIGNING_KEY_ALIAS" \
+            -Psigning.keyPassword="$SIGNING_KEY_PASSWORD"
+          rm "$RUNNER_TEMP/release.keystore"
+          mv app/build/outputs/apk/release/app-release.apk "$APK"
+
+      # Prints the certificate, to compare with that of the release before.
+      - name: Check the signature
+        run: |
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          "$apksigner" verify --print-certs "$APK"
+
+      # The APK of every run, and the table that makes a stack trace of this build readable.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: stillthere-${{ env.VERSION }}
+          path: |
+            ${{ env.APK }}
+            app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: error
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$APK" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$APK" --verify-tag --generate-notes --title "Still There $VERSION"
+          fi

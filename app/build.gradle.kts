@@ -32,8 +32,8 @@ android {
         applicationId = "io.github.tbo47.stillthere"
         minSdk = 35
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -44,8 +44,24 @@ android {
         buildConfigField("String", "OSM_SERVER", "\"${localProp("osm.server", "live")}\"")
     }
 
+    // The key of a release built outside Android Studio (GitHub Actions, a terminal): see
+    // IMPLEMENTATION.md, "Releases on GitHub". Without signing.storeFile the release is unsigned.
+    val keystore = localProp("signing.storeFile")
+    signingConfigs {
+        if (keystore.isNotEmpty()) {
+            create("release") {
+                storeFile = rootProject.file(keystore)
+                storePassword = localProp("signing.storePassword")
+                keyAlias = localProp("signing.keyAlias")
+                // A PKCS12 keystore has one password for the store and its keys.
+                keyPassword = localProp("signing.keyPassword").ifEmpty { localProp("signing.storePassword") }
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")

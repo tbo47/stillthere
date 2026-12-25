@@ -1,5 +1,6 @@
 package io.github.tbo47.stillthere.core.ai
 
+import io.github.tbo47.stillthere.core.hours.OpeningHours
 import io.github.tbo47.stillthere.core.hours.WeekdayRule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -31,6 +32,38 @@ class PoiScanResultTest {
         val rules = parsed.parsedWeekdayRules()
         assertNotNull(rules)
         assertTrue(rules!!.any { it is WeekdayRule })
+    }
+
+    @Test
+    fun bothPromptsSpellOutTheSyntaxOfTheHours() {
+        val rule = PoiExtractionPrompt.OPENING_HOURS_RULE
+        assertTrue(rule in PoiExtractionPrompt.IMAGE_PROMPT)
+        assertTrue(rule in PoiExtractionPrompt.ocrPrompt("Lundi-Vendredi 9h-19h"))
+        // The examples given to the models are themselves values the editor reads.
+        for (example in listOf(
+            "Mo-Sa 11:00-13:00,14:00-19:00",
+            "Mo-Fr 12:00-15:00,18:00-22:00; Sa-Su 18:00-22:00",
+            "Su off",
+            "24/7",
+        )) {
+            assertTrue(example, "\"$example\"" in rule)
+            assertTrue(example, OpeningHours.parse(example).all { it is WeekdayRule })
+        }
+    }
+
+    @Test
+    fun repairsHoursWrittenAsOnTheSign() {
+        val first = PoiScanJsonParser.parse("""{"opening_hours": "Mo-Sa 11h-13h/14h-19h"}""")
+        assertEquals("Mo-Sa 11:00-13:00,14:00-19:00", first!!.openingHours)
+        val second = PoiScanJsonParser.parse("""{"opening_hours": "Mo-Fr 12h-15h; 18h-22h; Week End 18h-22h"}""")
+        assertEquals("Mo-Fr 12:00-15:00,18:00-22:00; Sa,Su 18:00-22:00", second!!.openingHours)
+        assertTrue(second.parsedWeekdayRules()!!.all { it is WeekdayRule })
+        // Without a model the lines of the sign are copied, and repaired in the same way.
+        val copied = OcrFallbackParser.parse("Chez Lucie\nLun-Ven 9h30-12h30 / 14h-19h\nSam 9h30-13h00")
+        assertEquals("Mo-Fr 09:30-12:30,14:00-19:00; Sa 09:30-13:00", copied.openingHours)
+        // What the user types in the review goes through the same repair when it is saved.
+        val tags = PoiTagApplier.apply(emptyMap(), null, null, null, "Lu-Ve 9h-12h et 14h-18h")
+        assertEquals("Mo-Fr 09:00-12:00,14:00-18:00", tags["opening_hours"])
     }
 
     @Test

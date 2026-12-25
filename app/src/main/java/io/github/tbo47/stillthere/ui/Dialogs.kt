@@ -342,7 +342,8 @@ fun MenuDialog(
                 Text(
                     "Version ${BuildConfig.VERSION_NAME}" +
                         (if (BuildConfig.OSM_SERVER == "dev") " · OSM sandbox server" else "") +
-                        "\n\nMap data and map tiles © OpenStreetMap contributors (ODbL). " +
+                        "\n\nMap data © OpenStreetMap contributors (ODbL). " +
+                        "Street map by OpenFreeMap © OpenMapTiles, in the OSM Bright style (BSD-3-Clause, design CC BY 4.0). " +
                         "Aerial imagery © Esri and its data providers. " +
                         "Brand suggestions from the name-suggestion-index (BSD-3-Clause), " +
                         "country borders from country-coder (ISC). Map rendering by MapLibre Native (BSD-2-Clause). " +

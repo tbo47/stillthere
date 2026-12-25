@@ -261,6 +261,20 @@ class PoiRulesTest {
         assertEquals("Clinic", PoiLabel.type(mapOf("amenity" to "clinic", "social_facility:for" to "senior")))
     }
 
+    @Test
+    fun aBeautySalonThatOnlyDoesNailsIsANailSalon() {
+        fun label(vararg more: Pair<String, String>) = PoiLabel.type(mapOf("shop" to "beauty", *more))
+        assertEquals("Beauty salon", label())
+        assertEquals("Nail salon", label("beauty" to "nails"))
+        assertEquals("Nail salon", label("beauty" to " nails ;"))
+        assertEquals("Beauty salon", label("beauty" to "nails;waxing"))
+        assertEquals("Beauty salon", label("beauty" to "waxing;nails"))
+        assertEquals("Beauty salon", label("beauty" to "tanning"))
+        // Closed, only the main key changes; and `beauty` says nothing about another kind of place.
+        assertEquals("Nail salon", PoiLabel.type(mapOf("disused:shop" to "beauty", "beauty" to "nails")))
+        assertEquals("Hairdresser", PoiLabel.type(mapOf("shop" to "hairdresser", "beauty" to "nails")))
+    }
+
     // ---- TagDiff ---------------------------------------------------------------------------
 
     @Test

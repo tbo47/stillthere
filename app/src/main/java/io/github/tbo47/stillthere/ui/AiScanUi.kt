@@ -446,7 +446,8 @@ fun AiReviewDialog(
     val parsedHoursRules = remember(hours) {
         if (hours.isBlank()) emptyList() else OpeningHours.parse(hours)
     }
-    val hasStructuredHours = parsedHoursRules.any { it is WeekdayRule }
+    // Every rule, not just one: "Mo-Fr 09:00-18:00; 18h-22h le week-end" is not a clean value.
+    val hasStructuredHours = parsedHoursRules.isNotEmpty() && parsedHoursRules.all { it is WeekdayRule }
 
     val selectedName = name.trim().takeIf { useName && it.isNotEmpty() }
     val selectedWebsite = website.trim().takeIf { useWebsite && it.isNotEmpty() }

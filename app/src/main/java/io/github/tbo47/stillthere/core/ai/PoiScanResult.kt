@@ -1,8 +1,8 @@
 package io.github.tbo47.stillthere.core.ai
 
-import io.github.tbo47.stillthere.core.hours.DayNames
 import io.github.tbo47.stillthere.core.hours.OhRule
 import io.github.tbo47.stillthere.core.hours.OpeningHours
+import io.github.tbo47.stillthere.core.hours.SignHours
 import io.github.tbo47.stillthere.core.hours.WeekdayRule
 import io.github.tbo47.stillthere.core.links.LinkChoice
 import io.github.tbo47.stillthere.core.links.LinkKind
@@ -41,6 +41,18 @@ data class ExtractedPoi(
 
 /** Shared prompts and normalization helpers for AI-based sign/menu extraction. */
 object PoiExtractionPrompt {
+    /**
+     * How to write the hours, in both prompts: the syntax of the OpenStreetMap wiki, spelled out
+     * where the models went wrong ("11h-13h/14h-19h", "12h-15h; 18h-22h", "Week End").
+     * [SignHours] repairs what they still get wrong.
+     */
+    const val OPENING_HOURS_RULE = """- opening_hours: The opening hours in OpenStreetMap opening_hours syntax; null if none are visible.
+  - Days are the English codes Mo, Tu, We, Th, Fr, Sa, Su, and PH for public holidays, whatever the language of the sign: French "Lu-Ve" is "Mo-Fr", "week-end" is "Sa-Su", "tous les jours" is "Mo-Su". A range is "Mo-Fr", a list "Mo,We,Fr".
+  - Times are 24-hour "hh:mm-hh:mm", always with a colon and two digits: "11h-13h" is "11:00-13:00", "9h30" is "09:30", "2pm" is "14:00". Never write "h", "am" or "pm".
+  - Two time ranges on the same days (a lunch break) are joined by a comma in one rule: "Mo-Sa 11:00-13:00,14:00-19:00". Never put "/", "and" or ";" between them.
+  - Rules for different days are separated by "; " and every rule starts with its days: "Mo-Fr 12:00-15:00,18:00-22:00; Sa-Su 18:00-22:00".
+  - A closed day is "Su off". Open day and night, every day, is "24/7"."""
+
     const val IMAGE_PROMPT = """
 ## Task
 Inspect the photo of a shop front door, storefront sign, or restaurant menu and extract OpenStreetMap POI details.
@@ -49,7 +61,7 @@ Inspect the photo of a shop front door, storefront sign, or restaurant menu and 
 - name: The business or venue name if clearly visible; otherwise null.
 - website: Official website URL (include https:// if omitted on the sign) or social handle URL if printed; otherwise null.
 - phone: Contact telephone number as printed (keep country/area code if present); otherwise null.
-- opening_hours: Convert any visible opening hours into valid OpenStreetMap opening_hours syntax using 24-hour times and two-letter English day codes (Mo, Tu, We, Th, Fr, Sa, Su, PH) whatever the language of the sign (French "Lu-Ve" is "Mo-Fr"), e.g. "Mo-Fr 09:00-18:00; Sa 10:00-14:00; Su off". Use null if no hours are visible.
+$OPENING_HOURS_RULE
 - Never guess or invent information not visible in the image.
 """
 
@@ -66,7 +78,7 @@ Respond ONLY with a single JSON object with exact keys:
         appendLine("- name: Business or venue name if clearly present; otherwise null.")
         appendLine("- website: Website URL (include https:// if omitted) if present; otherwise null.")
         appendLine("- phone: Contact telephone number if present; otherwise null.")
-        appendLine("- opening_hours: Convert opening hours into OpenStreetMap opening_hours syntax using 24-hour times and two-letter English day codes (Mo, Tu, We, Th, Fr, Sa, Su, PH) whatever the language of the text (French \"Lu-Ve\" is \"Mo-Fr\"), e.g. \"Mo-Fr 09:00-18:00; Sa 10:00-14:00\". Use null if absent.")
+        appendLine(OPENING_HOURS_RULE)
         appendLine("- Never invent fields not supported by the text.")
         if (forJson) {
             appendLine()
@@ -82,7 +94,6 @@ Respond ONLY with a single JSON object with exact keys:
 
 object PoiExtractionNormalizer {
     private val PLACEHOLDER_VALUES = setOf("null", "none", "n/a", "na", "unknown", "-", "—")
-    private val DASHES = Regex("[–—−]")
 
     fun normalize(
         name: String? = null,
@@ -123,13 +134,13 @@ object PoiExtractionNormalizer {
         return text
     }
 
-    /** Tidies dashes and separators and turns the sign's day names into `Mo`…`Su` ([DayNames]). */
+    /**
+     * The hours as `opening_hours` syntax: the sign's day names as `Mo`…`Su`, its times as
+     * `hh:mm`, the ranges of one day joined by a comma ([SignHours]).
+     */
     fun cleanOpeningHours(value: String?): String? {
-        val text = cleanText(value) ?: return null
-        val normalized = DayNames.toEnglish(text.replace(DASHES, "-"))
-            .replace(Regex("\\s*;\\s*"), "; ")
-            .replace(Regex("\\s*,\\s*"), ",")
-        return normalized
+        if (cleanText(value) == null) return null
+        return SignHours.toOpeningHours(value.orEmpty()).takeIf { it.isNotEmpty() }
     }
 }
 

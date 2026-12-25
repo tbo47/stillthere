@@ -74,7 +74,7 @@ POIs that are gone. It never changes the shape of a way or a relation (see [Not 
 | Project | Android Studio project, one module `app`, Kotlin + Jetpack Compose |
 | Toolchain | Android Gradle Plugin 9.5.3 (its built-in Kotlin, 2.2.10), Gradle 9.6.0, compile/target SDK 37, minimum SDK 35 |
 | Application id | `io.github.tbo47.stillthere` (also the Kotlin package and the `namespace`) |
-| Version | `0.1` (`versionName` in `app/build.gradle.kts`; it ends up in the changeset tag `created_by` and in the User-Agent) |
+| Version | `0.2` (`versionName` in `app/build.gradle.kts`; it ends up in the changeset tag `created_by` and in the User-Agent), `versionCode` 2 |
 
 From a terminal, Gradle needs a JDK; the one bundled with Android Studio works:
 
@@ -94,7 +94,8 @@ nsi.source=~/p/name-suggestion-index                         # brand data from t
 nsi.python=/usr/bin/python3                                  # the Python 3 to use when "python3" is not it
 ```
 
-How to get a client id is in [OpenStreetMap login](#openstreetmap-login).
+How to get a client id is in [OpenStreetMap login](#openstreetmap-login). Four more lines,
+`signing.…`, give a release build its key: see [Releases on GitHub](#releases-on-github).
 
 The brand data is not in the repository. Every build asks GitHub whether name-suggestion-index
 has changed, downloads it if it has, and converts it. A build therefore needs **Python 3** (any
@@ -115,6 +116,59 @@ Libraries, all declared in `gradle/libs.versions.toml`:
 | ZXing (`com.google.zxing:core`) | 3.5.4 | Reading a QR code out of a camera frame. Plain Java, no Google Play services |
 | Compose BOM / Material 3 / material-icons-core | 2026.02.01 / – / 1.7.8 | UI |
 | OkHttp MockWebServer (tests only) | 4.12.0 | Fake servers in unit tests |
+
+### Releases on GitHub
+
+`.github/workflows/apk.yml` builds the signed release APK on GitHub Actions, so that testers can
+install the app without Google Play.
+
+| Started by | What happens |
+|---|---|
+| Pushing a tag `v<versionName>`, for example `v0.3` | The APK is built and published as a GitHub release of that name: the file `stillthere-0.3.apk`, with notes made from the commits since the release before |
+| "Run workflow" in the repository's Actions tab | The APK is built and not published |
+
+Either way the APK and R8's `mapping.txt`, which makes a stack trace of that build readable, stay
+with the run for 90 days. The run stops before building when the tag is not `v` + `versionName`,
+or when one of the settings below is missing.
+
+To release: raise `versionCode` and `versionName` in `app/build.gradle.kts`, commit, push, then
+
+```sh
+git tag v0.3
+git push origin v0.3
+```
+
+**One-time setup**, in the repository's Settings → Secrets and variables → Actions:
+
+| Kind | Name | Value |
+|---|---|---|
+| Variable | `OSM_CLIENT_ID` | The OAuth 2 client id, as in `local.properties` |
+| Secret | `SIGNING_KEYSTORE_BASE64` | The keystore file in base64: `base64 -i release.keystore \| gh secret set SIGNING_KEYSTORE_BASE64` |
+| Secret | `SIGNING_STORE_PASSWORD` | The password of the keystore |
+| Secret | `SIGNING_KEY_ALIAS` | The name of the key in it |
+| Secret | `SIGNING_KEY_PASSWORD` | The password of the key, when it is not that of the keystore; otherwise leave it out |
+
+The workflow hands these to Gradle as the properties `osm.oauth.clientId`, `signing.storeFile`,
+`signing.storePassword`, `signing.keyAlias` and `signing.keyPassword`. `app/build.gradle.kts`
+signs the release with that key when `signing.storeFile` is set; the same four `signing.…` lines
+in `local.properties` do it for `./gradlew assembleRelease` on one's own machine (the APK is then
+`app/build/outputs/apk/release/app-release.apk`). Without them a release built by Gradle is
+unsigned and cannot be installed. Android Studio's "Generate Signed App Bundle or APK" brings its
+own key and is not affected.
+
+What a tester has to know:
+
+- The app needs Android 15 or later (`minSdk` 35). The APK is about 107 MB.
+- The download is on `https://github.com/tbo47/stillthere/releases/latest`. The first time,
+  Android asks whether the browser may install apps.
+- Nothing updates by itself: a new version is downloaded and installed the same way, over the
+  old one, and the data on the phone stays.
+- Android only accepts an update signed with the same key as the installed app, and with a
+  `versionCode` that is not lower. So every release must be signed with the same keystore: lose
+  it, and every tester has to uninstall first, which deletes the edits not yet uploaded.
+- For the same reason the APK from GitHub and the app from Google Play cannot replace each other
+  where Google signs the Play version with a key of its own (Play App Signing): one has to be
+  uninstalled before the other goes on.
 
 ## How the code is organised
 
@@ -147,11 +201,13 @@ File by file:
 | `core/osm/UploadReminder.kt` | When uploading the pending edits is suggested ([Suggesting the upload](#suggesting-the-upload)) |
 | `core/hours/OpeningHours.kt` | [Opening hours](#opening-hours) model, parser, formatter |
 | `core/hours/DayNames.kt` | Day names of a sign turned into `Mo`…`Su` ([From a photo](#from-a-photo)) |
+| `core/hours/SignHours.kt` | Opening hours as a sign or an AI model writes them (`11h-13h/14h-19h`) turned into `opening_hours` syntax ([From a photo](#from-a-photo)) |
+| `core/ai/SignName.kt` | A name the AI scanner read in capitals, written the way a map writes names ([A name read in capitals](#a-name-read-in-capitals)) |
 | `core/cuisine/Cuisine.kt` | [Cuisine](#cuisine): value lists, labels, suggestions, search, reading and writing the tag |
 | `core/links/Links.kt` | [Links and QR codes](#links-and-qr-codes): what a code holds, which address of a redirect chain is kept, social-network profiles, website or menu, which key |
 | `core/links/TrackingParams.kt` | The query parameters that are cut off a link |
 | `core/nsi/RegionIndex.kt` | Which location codes apply at a position |
-| `core/nsi/NsiIndex.kt` | Brand entries valid at a position, the search over them, and recognising a brand by an object's name (`match`) |
+| `core/nsi/NsiIndex.kt` | Brand entries valid at a position, the search over them, recognising a brand by an object's name (`match`), and how a brand writes a name that was read in capitals (`spelling`) |
 | `core/nsi/NsiApply.kt` | Turning a picked brand into tag changes; completing the tags of a recognised brand, and noting a refusal |
 | `core/survey/SurveyModel.kt` | A position, a cell, an access point, a scan (`Report`), and how the cells or access points of a scan are stored as JSON (`ReportJson`) |
 | `core/survey/SurveyRules.kt` | [What is recorded](#what-is-recorded): which fix, cell and access point is good enough, and when the next scan is due (`ScanPacer`) |
@@ -191,7 +247,8 @@ File by file:
 | `ui/GpsGate.kt` | The dialog that covers everything until the GPS can be used ([The GPS gate](#the-gps-gate)) |
 | `ui/SurveyUi.kt` | The button in the corner of the map, the explanation shown once, the suggestion, and the "Cell towers and Wi-Fi" dialog ([Survey](#survey)) |
 | `tools/build_nsi.py` | Converts name-suggestion-index into the two brand files; run by the build |
-| `app/build.gradle.kts` | Besides the usual: the tasks `fetchNsi`, `fetchBorders` and `generateNsi` that download and convert the brand data |
+| `app/build.gradle.kts` | Besides the usual: the tasks `fetchNsi`, `fetchBorders` and `generateNsi` that download and convert the brand data, and the key of a release built outside Android Studio |
+| `.github/workflows/apk.yml` | Builds the signed APK on GitHub and publishes it as a release ([Releases on GitHub](#releases-on-github)) |
 
 The editor is drawn on top of the main screen rather than navigated to, so the map view stays
 alive underneath and comes back instantly. The same goes for the type chooser, and it is what
@@ -508,6 +565,9 @@ there, and stores nothing: the user still checks the form and taps the bottom bu
 an error, leaves the form as it was. In the code, a scan whose `AiScanUiState.poiKey` is `null` is
 one for the editor (`MainViewModel.startAiScanInEditor`).
 
+In both places a name that the sign prints in capitals reaches the review in ordinary
+capitalisation: see [A name read in capitals](#a-name-read-in-capitals).
+
 ### Upload dialog
 
 Shows, in this order: the login state (the login offer described in [Logging in](#logging-in),
@@ -556,8 +616,9 @@ selected; a tap takes effect at once on everything that shows whether a POI is c
 like always stay green for 12 months), "Remove downloaded data" (pending changes are kept),
 "Cell towers and Wi-Fi…" (which opens the dialog described under [Settings](#settings)), "AI sign & menu
 scanner" (the chosen method, a switch "Show the AI button on a POI", and "AI settings…"), version, and
-the credits required by the data and software licences (OpenStreetMap, Esri, the
-name-suggestion-index, country-coder, MapLibre Native, ZXing).
+the credits required by the data and software licences (OpenStreetMap, OpenFreeMap and
+OpenMapTiles with the OSM Bright style, Esri, the name-suggestion-index, country-coder, MapLibre
+Native, ZXing).
 
 The AI button of the POI menu (next to "Still here") is shown by default. The switch turns it
 off; the choice is stored with the other AI settings (`AiPrefs.showButton`, key `show_button` in
@@ -704,8 +765,8 @@ new POIs made the awkward ones visible, and apply everywhere a type is shown:
 
 The key matters: `craft=bakery` is "Bakery" by the general rule, `shop=fuel` stays "Fuel shop".
 
-One label looks at more than the main tag (`PoiLabel.type`, not `typeOf`). `amenity=social_facility`
-covers everything from a food bank to a nursing home, so the homes and the places for elderly
+Two labels look at more than the main tag (`PoiLabel.type`, not `typeOf`): those of social
+facilities and of nail salons. `amenity=social_facility` covers everything from a food bank to a nursing home, so the homes and the places for elderly
 people are named after `social_facility` (first value) and `social_facility:for`, which counts as
 "for seniors" when `senior` is one of its `;`-separated values:
 
@@ -715,6 +776,12 @@ people are named after `social_facility` (first value) and `social_facility:for`
 | `assisted_living` | Assisted living | Assisted living |
 | `group_home` | Retirement home | Social facility |
 | anything else, or missing | Senior facility | Social facility |
+
+`shop=beauty` is any beauty salon, and `beauty` lists what is done there. Where that is nails and
+nothing else – `beauty`, split at `;` and trimmed, has the one value `nails` – the label is "Nail
+salon". With `beauty=nails;waxing`, any other value or no `beauty` at all it stays "Beauty salon".
+As everywhere, the first value of `shop` is the one that counts, and a closed salon
+(`disused:shop=beauty`) is named the same way.
 
 The name shown is the first non-empty of `name`, `name:en`, `int_name`, `brand`, `operator`.
 
@@ -912,7 +979,7 @@ What a pick gives the new POI:
 | A brand | The entry's tags as they would be applied to an object without tags (`NsiApply.apply`): type, `name`, `brand`, `brand:wikidata`, … – with the exception for cash machines and vending machines described in [Applying a suggestion](#applying-a-suggestion) |
 | A typed tag | That tag alone |
 
-**The list** (`PoiTypes.ALL`, 337 types) is written in the source file one type per line, most
+**The list** (`PoiTypes.ALL`, 338 types) is written in the source file one type per line, most
 used first: `key=value`, then ` + key=value` for each tag that goes with it, then ` | ` and
 synonyms separated by commas. The label is not in the list: it is what [Labels](#labels) gives
 for the tag, so the chooser and the rest of the app always agree.
@@ -945,6 +1012,14 @@ for the tag, so the chooser and the rest of the app always agree.
   identifies a type: `PoiType.id` (all tags in one text) does, and has to be the key of list rows.
   `PoiTypes.find` and a tag typed by hand give the most used type with that main tag, here the
   plain "Social facility".
+- **The nail salon** is a type of the same sort: `shop=beauty` with `beauty=nails`, labelled "Nail
+  salon" ([Labels](#labels)). OpenStreetMap has no main tag for it; this is the tagging the wiki
+  documents and the one iD's "Nail Salon" gives. It is ranked by the use of both tags together
+  (35 016 on taginfo, 22 December 2026), which puts it after the motorcycle shop. It is found as
+  "nail", "nails", "manicure", "pedicure" and the French "manucure", "onglerie" and "ongles";
+  "Beauty salon" lost the synonyms "nail salon", "nails" and "manicure" to it and keeps "spa"
+  and "waxing". `shop=beauty` alone – `PoiTypes.find`, a tag typed by hand, the common choices –
+  is still the plain "Beauty salon".
 - **Left out (21):** values that say the same as a listed one – `healthcare=pharmacy`,
   `=doctor`, `=clinic`, `=hospital`, `=dentist` (the `amenity` types carry them) and
   `healthcare=centre`, `shop=estate_agent` (`office=estate_agent`), `office=travel_agent`
@@ -957,15 +1032,17 @@ for the tag, so the chooser and the rest of the app always agree.
 - **Tags that go with a type**: `healthcare=pharmacy` with
   `amenity=pharmacy`, `healthcare=dentist` with `amenity=dentist`, `healthcare=doctor` with
   `amenity=doctors`, `healthcare=clinic` with `amenity=clinic`, `healthcare=hospital` with
-  `amenity=hospital`; the tags of the four types for elderly people above; and the two without
+  `amenity=hospital`; the tags of the four types for elderly people above; `beauty=nails` with
+  the `shop=beauty` of the nail salon; and the two without
   which the app would not list the object:
   `information=office` with `tourism=information`, `recycling_type=centre` with
   `amenity=recycling`.
 - **Synonyms** are words people use for the place that are neither in the label nor in the
   value: "barber" for the hairdresser, "gym" for the fitness centre, "petrol station" and "gas
   station" for fuel, "chemist" for the pharmacy, "coffee" for the cafe, "off licence" and
-  "liquor store" for the alcohol shop, "vape" for the e-cigarette shop. 209 of the 337 types
-  have some.
+  "liquor store" for the alcohol shop, "vape" for the e-cigarette shop. 211 of the 338 types
+  have some. A few are French ("coiffeur", "boulangerie", "manucure", "onglerie"): the labels are
+  English, but the word on the shop front is what comes to mind.
 
 Large places that are usually drawn as areas (school, hospital, stadium…) are in the list like
 everything else; the app adds them as a node all the same.
@@ -1001,8 +1078,10 @@ it and adding another would lose them, and an outline cannot be deleted at all.
 1. The main tag goes, and the new type's tags take its place in the list.
 2. So do the keys that only complete the old type: those any listed type with that main tag has
    as [tags that go with it](#what-kind-of-place) (`healthcare` for `amenity=pharmacy`,
-   `social_facility` and `social_facility:for` for `amenity=social_facility`, …), whatever their
-   value.
+   `social_facility` and `social_facility:for` for `amenity=social_facility`, `beauty` for
+   `shop=beauty`, …), whatever their value. So a beauty salon that is made a nail salon gets
+   `beauty=nails` in place of whatever `beauty` said, and one that is made something else loses
+   `beauty` without a question.
 3. A closed place is open again: every POI key under `disused:` goes, and `disused=yes`.
 4. A second kind of place on the object (`amenity=cafe` + `shop=books`) stays, except when it comes
    before the new one in the [main-key list](#what-counts-as-a-poi) and is a POI by itself: the
@@ -1358,14 +1437,107 @@ time is stored as picked, which the syntax reads as "until that time the next mo
 
 ### From a photo
 
-The AI scanner asks for `opening_hours` with English day codes, but the models – above all
-Gemini Nano – and the OCR fallback (which copies the sign's lines) can return the days as
-printed: `Lu-Ve 08:30-20:00; Sa 09:00-19:00`. `PoiExtractionNormalizer.cleanOpeningHours`
-therefore passes every extracted value through `DayNames.toEnglish`, which rewrites day names in
-English, French, Italian, Spanish, German, Dutch and Portuguese – two-letter and three-letter
-forms, full names, with or without accents and a trailing dot – into `Mo`…`Su`, and the word for
-"closed" into `off`. Everything else is left as it is; spaces around a `-` between two days or two
-times are dropped.
+What the AI scanner hands back is not trusted to be `opening_hours` syntax. The models – above
+all Gemini Nano – copy the sign at times, and the OCR fallback always does (it copies the sign's
+lines). So before a value is shown in the review, and again when what the review holds is stored,
+`PoiExtractionNormalizer.cleanOpeningHours` passes it through `SignHours.toOpeningHours`
+(`core/hours/SignHours.kt`), which rewrites what it understands and keeps the rest as written.
+Two values from the field:
+
+| Returned by the model | Shown and stored |
+|---|---|
+| `Mo-Sa 11h-13h/14h-19h` | `Mo-Sa 11:00-13:00,14:00-19:00` |
+| `Mo-Fr 12h-15h; 18h-22h; Week End 18h-22h` | `Mo-Fr 12:00-15:00,18:00-22:00; Sa,Su 18:00-22:00` |
+
+**What the models are asked for.** Both prompts (for the photo and for the OCR text) carry the
+same lines, `PoiExtractionPrompt.OPENING_HOURS_RULE`. They spell out the syntax of the
+[wiki](https://wiki.openstreetmap.org/wiki/Key:opening_hours) where the models went wrong:
+English day codes whatever the language of the sign; times as `hh:mm` with a colon and two
+digits, never `h`, `am` or `pm`; two ranges on the same days joined by a comma in one rule, never
+by `/`, "and" or `;`; rules for different days separated by `; `, each starting with its days;
+`Su off` for a closed day; `24/7`. The description of the field in Gemini Nano's output schema
+(`ExtractedPoiSchema`) says the same in one sentence.
+
+**The repair**, step by step:
+
+1. Typographic dashes become `-`.
+2. Day names become `Mo`…`Su` and the word for "closed" becomes `off` (`DayNames.toEnglish`, see
+   "Day names" below).
+3. The value is cut into parts at `;` and at line breaks, except inside a quoted comment.
+4. Each part is read as a row of words from the table below, accents and letter case ignored. A
+   part is understood when every word is in the table and together they are `[days] [times]`,
+   `[days] off`, `off [days]` or days alone – or several such rules one after the other. Any
+   other part is kept as written (trimmed, several spaces as one): months, week numbers,
+   `sunrise`, a comment, `10:00+`, `||`, an hour above 24, times followed by `off`, a word that
+   is not in the table.
+5. A part with times but no days continues the part before it: its ranges are added to that
+   rule. Read as written, `Mo-Fr 12:00-15:00; 18:00-22:00` would mean "every day 18:00–22:00"
+   and nothing else, because a rule after `;` replaces the earlier ones on its days. In the same
+   way `off` alone closes days that stood alone on the line before. Neither is done after a
+   closed rule or after a part kept as written. Times alone at the start of the value mean every
+   day.
+6. Understood rules are written by the editor's writer (see "Writing" under
+   [Model](#model)): `09:00`, `Mo,Tu`, `Sa,Su`, commas without spaces, `24/7`. The parts are
+   joined by `; `.
+
+| Word | Read as |
+|---|---|
+| `Mo`…`Su`, in exactly this spelling (step 2 has written every day it knew that way) | One day |
+| week-end, week end, weekend(s), Wochenende, fine settimana, fin de semana, fim de semana, fin de semaine | Saturday and Sunday |
+| weekday(s) | Monday to Friday. "En semaine", "werktags", "feriali" and "laborables" are not read: they can include Saturday |
+| every day, daily, tous les jours, tutti i giorni, todos los días, todos os dias, täglich, jeden Tag, dagelijks, elke dag, alle dagen, `7j/7`, `7/7`, 7 jours sur 7 | All seven days |
+| `PH`, public holiday(s), bank holiday(s), jour(s) férié(s), Feiertag(e), festivi, festivos, feriados, feestdagen | Public holidays |
+| `9:30`, `9.30`, each also followed by `h`, `Uhr`, `uur` or `u` | A time |
+| `11h`, `11h30`, `11 h 30`, `9 Uhr`, `9u30`, `9 heures`, `9 hrs` | A time |
+| `5pm`, `5 PM`, `5 p.m.`, `9:30 am` | A time on the 12-hour clock: 12 am is 00:00, 12 pm is 12:00 |
+| Four digits from `0000` to `2459` | A time: `0930` |
+| One or two digits | An hour, but only as one end of a range: `9-18` |
+| noon, midday, midi | 12:00 |
+| midnight, minuit | 00:00 as an opening time, 24:00 as a closing time |
+| `24h/24`, `24/24`, 24 heures sur 24 | The range 00:00–24:00 |
+| `24/7` | All seven days, 00:00–24:00 |
+| `-`, to, till, until, thru, through, à, au, aux, al, alle, às, bis, tot, tot en met, t/m, jusqu'à | Between two days or two times: a range |
+| `,`, `/`, `&`, `+`, et, and, und, e, y, en | Between two days: a list. Between two ranges: both apply. Between two rules: nothing more than a separation |
+| off, closed | Closed |
+| `:`, `.`, `=`, du, de, des, le, les, la, from, von, vom, dal, dalla, dalle, del, van, das, dos, da, open, ouvert(e/s), geöffnet, aperto, abierto, aberto, geopend | Nothing: skipped |
+
+Details of step 4:
+
+- A range of days walks forward as in the editor's reader (`Sa-Mo` is Saturday, Sunday, Monday);
+  only a single day can be one of its ends.
+- A range of times needs both ends, a start of at most 24:00 and an end of at most 48:00. A
+  closing time of 00:00 is written `24:00`, as from the editor's time picker.
+- Ranges of one rule follow each other with a separating word or with nothing between them
+  (`9h-12h 14h-18h`). A separating word may also stand between the days and the first range.
+- One "am" or "pm" serves both ends when both hours are 1 to 12 (12 counts as 0 in the
+  comparisons). At the end (`9-5pm`): the start is in the same half of the day if its hour is
+  smaller than the end's, otherwise in the other half – `9-5pm` is `09:00-17:00`, `1-5pm`
+  `13:00-17:00`, `10-12pm` `10:00-12:00`. At the start (`9am-5`): the end is in the same half if
+  its hour is larger, otherwise in the other half – `9am-5` is `09:00-17:00`, `8pm-2`
+  `20:00-02:00`.
+- The days may come after the times when the part is nothing but times, then days:
+  `24h/24 7j/7`, `9h-19h tous les jours`.
+- Several rules in one part (`Mo-Fr 9h-12h, Sa 10h-14h`): only the first may lack days. They are
+  separated by `; ` when that cannot change the meaning – they share no day and no range runs
+  past midnight – and when one of them is `off`. Otherwise they stay joined by `, `, which in
+  the syntax adds hours where `;` replaces them: `Mo-Sa 09:00-12:00, We 15:00-18:00` and
+  `Mo-Th,Su 11:00-03:00, Fr,Sa 11:00-05:00` stay as they are, and the editor shows such a pair
+  as one rule kept as written.
+
+A value made only of rules the editor reads, in the spelling of the editor's writer, comes back
+unchanged, and repairing twice gives the same result as once.
+
+**The review** shows the repaired value in the field "Opening hours (OSM)". The line under it
+reads "Parsed cleanly as OpenStreetMap opening_hours." when every rule of what the field holds
+is one the editor reads, otherwise "Could not fully parse as weekday rules; review before
+saving." (until 2026-12-22 one readable rule was enough for the first). What the user types
+there is repaired in the same way when it is stored.
+
+**Day names.** `DayNames.toEnglish` (`core/hours/DayNames.kt`) rewrites day names in English,
+French, Italian, Spanish, German, Dutch and Portuguese – two-letter and three-letter forms, full
+names, with or without accents and a trailing dot – into `Mo`…`Su`, and the word for "closed"
+into `off`. It leaves everything else as it is, and drops the spaces around a `-` between two
+days or two times.
 
 Some abbreviations mean different days depending on the language (`Di`: Sunday in French,
 Tuesday in German and Dutch; `Do`: Sunday in Italian and Spanish, Thursday in German and Dutch;
@@ -1648,8 +1820,12 @@ Then one line per entry:
 What the script includes: the trees `brands` and `operators`, and the keys `amenity, shop,
 craft, tourism, club, office, healthcare, leisure, emergency, attraction`. NSI's *templates*
 (for example "every bank is also an ATM brand") are expanded the way NSI's own
-`lib/file_tree.ts` does it. `matchGroups` is copied from NSI's `config/matchGroups.json`: groups
-of categories that count as the same kind of place, such as bar / pub / restaurant.
+`lib/file_tree.ts` does it. A template may pick the entries it copies by patterns on their `id`
+(`templateInclude`, `templateExclude`). An entry somebody has just added has no `id` yet – NSI's
+own build writes it later – and counts as matching no pattern: left out where a template names
+what to include, copied where it names what to exclude. `matchGroups` is copied from NSI's
+`config/matchGroups.json`: groups of categories that count as the same kind of place, such as
+bar / pub / restaurant.
 
 **`regions.jsonl`** (854 regions, 1.3 MB). Header
 `{"format":1, "nsiVersion":…, "commit":…, "generated":…}`.
@@ -1997,6 +2173,108 @@ tap outside returns to the editor without saving.
 
 A per-tag check date goes with its tag ([Check dates](#check-dates)).
 
+### A name read in capitals
+
+Shop signs are often lettered in capitals. The AI scanner then reads `PHARMACIE DE L'EGLISE`,
+and the map wants "Pharmacie de l’Église". Capitals on a sign are a matter of lettering, not of
+spelling, so the name of a scan is rewritten before the review shows it:
+`SignName.fromCapitals(name, country, brand)`, called from `MainViewModel.onAiPhotoCaptured` with
+the country and the brand index of the POI's position, whichever of the three methods read the
+photo. The prompts are unchanged: the models still copy the name as it is printed, and the rule
+is the same for all of them.
+
+It runs once, on what was read. What the user leaves or types in the "Name" field of the review
+is stored as it stands, capitals included.
+
+**When** – only when the name has at least one capital letter and no small one
+(`SignName.isAllCapitals`). A single small letter (`McDONALD'S`, `BOULANGERIE Martin`) means
+that somebody chose the capitals, and the name is left alone. A name in a script without
+capitals never qualifies.
+
+**A known brand first** – `IKEA`, `KFC` and `LIDL` cannot be told apart by rule; the brand index
+knows that they are IKEA, KFC and Lidl. `NsiIndex.spelling(name)`, on the index for the POI's
+position ([Which entries apply here](#which-entries-apply-here)):
+
+1. The whole name, simplified as in [Matching what is typed](#matching-what-is-typed), must be
+   one of the names an entry is searched under. The candidates are the values of those entries'
+   name tags (`name`, `brand`, `operator`, `short_name`, `alt_name`, `official_name`, with their
+   language variants) that simplify to the same.
+2. If exactly one candidate differs from the name as read only by what capitals change – the
+   case, the accents, and the form of the apostrophe (`NsiText.unaccented`: Unicode NFD,
+   combining marks dropped, `’` as `'`, lower case; spaces and punctuation stay) – it is the
+   answer: `LIDL` → Lidl, `IKEA` → IKEA, `CREDIT AGRICOLE` → Crédit Agricole, `MCDONALD'S` →
+   McDonald's, `GIFI` → GiFi.
+3. Otherwise, if one of the candidates is itself in capitals (`A.P.C.` for `APC`, or two brands
+   written "Aldo" and "ALDO"), the name stays as it was read: an acronym must not become a word,
+   and the rest is for the [brand box](#a-brand-the-tags-do-not-name) to offer.
+4. Otherwise the index has no say and the rules below apply. That is the case for a name it does
+   not know, knows only as an extra name to match on (`SOCIETE GENERALE` in France, where its
+   entry for the bank is named "SG"), or writes with other spaces and punctuation (`GRAND
+   OPTICAL` for "GrandOptical").
+
+The kind of place is not looked at: a brand is written the same on whatever carries its name.
+The index's answer is used exactly as it is, apostrophe included.
+
+**Otherwise, word by word.** A word is a run of letters and digits together with the apostrophes
+(`'` or `’`) inside it: `L'EGLISE` is one word. Whatever stands between the words – spaces,
+hyphens, `&`, dots, quotation marks – is copied. For each word, the first rule that fits:
+
+| | Rule | Examples |
+|---|---|---|
+| 1 | A word with a digit stays as it was read | `24H`, `3M` |
+| 2 | Two or more Latin capitals A–Z without a vowel (A E I O U Y) stay, and so do two or more of I, V, X. Not the abbreviations `st dr mr mrs jr ltd` | `KFC`, `SNCF`, `BNP Paribas`, `Henri-IV`, `Louis XVI`; but `St Mary's` |
+| 3 | A link word is small, except as the first word of the name. The list (`LINKS`): `de du des au aux à et en sur sous pour par dans avec sans`, `of and at in on for by to with from the an`, `del y con por para`, `di da della dello dei degli delle alla alle per`, `do dos das em`, `und am im zum zur von vom bei für mit`, `op` – and the single letters `a à y e`, which count only when another word follows after spaces or one hyphen, and (unless first) the same stands before | `Café de la Paix`, `Fish and Chips`, `Hotel am See`, `Once Upon a Time`; but `A.P.C.`, `H&M`, `Vitamine A` |
+| 4 | An article – `le la les un une el los las il lo gli der die den dem het een` – is small only directly after a link word or after `chez`. Anywhere else it begins the name proper and gets its capital | `Hôtel de la Gare`, `Chez la Mère Catherine`; but `Tabac Le Balto`, `Pizzeria Il Forno` |
+| 5 | Any other word: a capital, then small letters | `Boulangerie Martin`, `Аптека` |
+
+A word with an apostrophe is split at it. The part before follows the rules above, with
+`d dell all nell sull dall` as link words and `l` as an article. After one of those, and after
+`o`, the next part gets a capital, provided it has more than one letter: `d'Or`, `Chez l'Ami`,
+`Restaurant L'Atelier`, `dell'Orso`, `O'Neill`. Every other part after an apostrophe is small:
+`C'est`, `Joe's`, `All's`, `Aujourd'hui`.
+
+`van` and `al` are left out of the link words on purpose: they begin as many proper names ("Van
+Dijk", "Al Diwan") as they link words. Small and capital letters are Unicode's, without a
+language – except in Turkey and Azerbaijan (country `tr`, `az`), where `I` goes with `ı` and `İ`
+with `i`: `IŞIK` → Işık.
+
+**In France** – country `fr`, which the region index also gives for the overseas territories,
+and `mc` (`Repository.countryAt`) – three things more:
+
+- An apostrophe inside a word becomes the typographic one, `’`. Elsewhere it stays the character
+  that was read.
+- Accents come back. Capitals usually drop them, and a word that equals one of the 396 words of
+  `SignName.FRENCH` without its accents (`œ` counted as `oe`) is written like that word: `EGLISE`
+  → Église, `CAFE` → Café, `HOTEL` → Hôtel, `PATISSERIE` → Pâtisserie, `FRERES` → Frères,
+  `GENEVIEVE` → Geneviève. The list is hand-picked – kinds of place, trades, what shops call
+  themselves, first names – and holds only words whose bare form is not another word a name is
+  likely to contain: no `côte` (cote, côté), `pâte` (pâté), `prés` (près), `très` (the Spanish
+  three), `comté` (comte). A word that carries its accents on the sign simply keeps them.
+- A lone `A` that fits the condition of rule 3 is the preposition: `à`, or `À` as the first word
+  (`A LA BONNE HEURE` → À la Bonne Heure, `PRET-A-PORTER` → Prêt-à-Porter). And `THE` directly
+  after `de`, `du` or `au` is tea: `SALON DE THE` → Salon de Thé.
+
+Outside France none of the three is done: `HOTEL`, `CINEMA` and `CAFE` are other languages' words
+too, and the typographic apostrophe is a French habit on the map. So `PHARMACIE DE L'EGLISE`
+gives "Pharmacie de l'Eglise" in Brussels.
+
+**Limits**, all of them left to the review, where the name is an ordinary text field (and where,
+with the method "OCR + AI parsing", "Show OCR text" shows what was read):
+
+- An acronym with a vowel becomes a word unless the index knows it as a whole name: `RATP` →
+  Ratp, `BANQUE CIC` → Banque Cic (but `CIC` alone stays).
+- Accents come back only in France and only for the listed words. Other languages get the
+  capitalisation and nothing else; French names in Belgium, Switzerland or Canada too.
+- Whether an article begins the name proper cannot be known: `C'EST LA VIE` → C’est La Vie.
+- A name that is only partly in capitals is not touched.
+
+`SignNameTest` holds an example of every rule. A trial with some 140 names of chains and shops
+seen in Paris, against the brand files of 2026-12-22, went wrong where the limits say it does:
+acronyms the index does not have (`RATP`, `PMU`), an accent in a word that is not listed
+(`L'OREAL` → L’Oreal), and a brand that mixes its capitals when the index has no entry for it
+here (`TEDI` → Tedi, for "TEDi").
+
+## OpenStreetMap data
 ## OpenStreetMap data
 
 All requests go to the API base of the configured server: `https://api.openstreetmap.org`, or
@@ -2359,22 +2637,76 @@ The web base is `https://www.openstreetmap.org` (sandbox: same host as its API).
 
 ## Map
 
-MapLibre Native with a style built in code (`ui/MapPane.kt`): two raster sources, of which one
-is visible at a time.
+MapLibre Native (`ui/MapPane.kt`). The street map is a vector style of
+[OpenFreeMap](https://openfreemap.org), drawn from OpenStreetMap data; aerial imagery is a raster
+layer that the app adds on top of it. One of the two is visible at a time.
 
-| Layer | Tiles | Attribution shown on the map |
+| Layer | Source | Attribution shown on the map |
 |---|---|---|
-| Street map | `https://tile.openstreetmap.org/{z}/{x}/{y}.png` | © OpenStreetMap contributors |
-| Aerial imagery | `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}` | Imagery © Esri, Maxar, Earthstar Geographics |
+| Street map | OpenFreeMap's "Bright" style: the asset `map/bright.json`, an unchanged copy of `https://tiles.openfreemap.org/styles/bright` | OpenFreeMap © OpenMapTiles Data from OpenStreetMap |
+| Aerial imagery | `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}`, 256 px raster tiles up to zoom 19 | Imagery © Esri, Maxar, Earthstar Geographics |
 
-Both have 256 px tiles up to zoom 19; the map can be zoomed to 21 (tiles are then magnified).
-Rotation and tilt are disabled; compass, logo and the library's attribution button are hidden –
-the attribution is a text label in the map's bottom-left corner instead.
+The map can be zoomed to 21. Rotation and tilt are disabled; compass, logo and the library's
+attribution button are hidden – the attribution is a text label in the map's bottom-left corner
+instead. For the street map it is the wording OpenFreeMap asks for where the library's own
+attribution is not shown.
 
-**The tile servers must be sent an identifying User-Agent.** With MapLibre's default one,
-tile.openstreetmap.org answers with "403 Access blocked" images. The app gives MapLibre its own
-HTTP client that adds the app's User-Agent (`HttpRequestUtil.setOkHttpClient` in
-`StillThereApp.kt`). Blocked tiles get cached, so clear the app's data after fixing this.
+**The street map.** The style names everything else the map fetches, all of it from
+`tiles.openfreemap.org`: the tiles (through the TileJSON `https://tiles.openfreemap.org/planet`,
+whose tile address changes with every weekly update of the data), the fonts and the icons.
+There is no key, no account and no limit on use ([terms](https://openfreemap.org/tos/)). Until
+2026-12-22 the street map was the raster tiles of `tile.openstreetmap.org`.
+
+- **The style is a copy in the app**, not loaded from its address. The app's own markers are
+  layers of the style, so with a style that has to be fetched first they are missing for as long
+  as it cannot be: tried, a first start without a connection showed an empty map, where the copy
+  shows the markers and the position on a plain background. Nor can a change on the server
+  break an installed app. To take over a newer version of the style:
+  `curl -o app/src/main/assets/map/bright.json https://tiles.openfreemap.org/styles/bright`,
+  then look at the map.
+- **"Bright", not "Liberty"**, the style OpenFreeMap shows first. Liberty raises the buildings
+  in 3D, and even seen from straight above (tilt is disabled) their walls lean over the streets
+  and their roofs stand beside the ground plans, by which a POI is placed.
+- The vector tiles end at zoom 14 and are drawn sharp at every zoom above. Their coordinates are
+  about 0.4 m apart at the latitude of Paris. One tile covers 1.6 km × 1.6 km there at all zoom
+  levels, and it is large where the map is dense: about 650 KB over the network in the centre of
+  Paris.
+- What the raster tiles showed and this style does not: house numbers.
+- The library keeps what it fetched (its cache, 50 MB unless set otherwise), so a place seen
+  before shows without a connection – until the weekly update changes the tile address.
+
+**Aerial imagery** is added in code once the style has loaded: a raster source and a layer above
+all layers of the street map, hidden at first. Switching to imagery shows that layer and hides
+every layer of the street map except its background – the ids of those that were visible are
+noted when the style has loaded – so that the street map is neither downloaded nor drawn
+underneath. The background stays, as the colour of imagery that has not arrived yet. Above zoom
+19 the imagery tiles are magnified.
+
+The app's own sources and layers (imagery, position, markers) have ids that begin with
+`stillthere-`, which nothing in the style has.
+
+**Never leave the camera on a whole zoom level.** MapLibre chooses the tiles by the whole part
+of the zoom. While it animates a move that keeps the zoom – the camera following the device does
+one every second – it computes the zoom anew for each frame, and at a whole level a rounding
+error puts some frames just below it (16.999… for 17). The map then changes its set of tiles
+from frame to frame and drops the downloads under way each time. With small raster tiles that
+went unnoticed. With vector tiles it was seen on the emulator: the same tile requested and
+dropped every one to three seconds, until one attempt happened to get through. On a slow
+connection a tile of 650 KB may never do. The default zoom (17), the zoom of the placing mode
+(18) and the end of a double tap are all whole levels.
+
+So wherever the app sets a zoom – the start position, following the device, going somewhere
+once – a zoom within 0.001 of a whole level becomes that level + 0.001, or − 0.001 at the
+maximum (`offWholeZoom` in `ui/MapPane.kt`). A whole level that a gesture left behind is
+corrected by the next move that follows the device. The zoom is moved upwards so that the
+app's thresholds (17 to place a pin, 18 for the placing mode) are still met. MapLibre Native on
+iOS shares the code that does this: apply the same rule there.
+
+**The map servers are sent an identifying User-Agent.** MapLibre would send its own generic
+one; the app gives it its own HTTP client, which adds the app's User-Agent
+(`HttpRequestUtil.setOkHttpClient` in `StillThereApp.kt`). OpenFreeMap asks for one only where an
+app downloads areas for offline use, which this app does not do; `tile.openstreetmap.org`
+answered requests without one with "403 Access blocked" images.
 
 **Drawn on top:**
 
@@ -2939,26 +3271,28 @@ limit is on. When the user comes back with the limit off, scans simply come ever
 
 ## Tests
 
-`./gradlew testDebugUnitTest` runs 366 JVM tests in `app/src/test/`; no device is needed.
+`./gradlew testDebugUnitTest` runs 405 JVM tests in `app/src/test/`; no device is needed.
 `NsiTest` reads the two brand files the build has just made (Gradle passes their folder as the
 system property `nsi.assets`), so it has to be started through Gradle, as Android Studio does.
 
 | File | Covers |
 |---|---|
-| `core/osm/PoiRulesTest.kt` | POI rules, main key, closed/open toggle, marking as gone, check dates (each of the three limits to the day, the end of a month, structures, the stored choice), which POIs are pointed out as long untouched (the limit to the day, the rounding of years, the user's own tick, no timestamp), labels and the tags with a wording of their own, the names of social facilities, tag differences, changeset comment (also for added and moved POIs and for another kind of place); a new node and its ids, what can be moved, where a moved POI is, comparing and rounding positions |
+| `core/osm/PoiRulesTest.kt` | POI rules, main key, closed/open toggle, marking as gone, check dates (each of the three limits to the day, the end of a month, structures, the stored choice), which POIs are pointed out as long untouched (the limit to the day, the rounding of years, the user's own tick, no timestamp), labels and the tags with a wording of their own, the names of social facilities, which beauty salon is a nail salon, tag differences, changeset comment (also for added and moved POIs and for another kind of place); a new node and its ids, what can be moved, where a moved POI is, comparing and rounding positions |
 | `core/osm/EditMergeTest.kt` | A pending edit on another version of its object: different tags, the same change, conflicts with changed and removed tags, both answers and what comes after them, a conflict that outlives another version or ends by itself, check dates, open and closed as one tag, name, brand and main tag as one question, saving on an old copy, a tick during a conflict, removals and moves |
 | `core/osm/ObsoleteTagsTest.kt` | Which names are completely different and which are corrected, shortened or extended; which tags are suspected, which stay (premises, changed by the user, said by the new brand, an address under `contact:`, the start date of a building); after a change of type: what fits the old one only, keys named after it, the name only when asked |
 | `core/osm/AutoDownloadTest.kt` | When a place without fresh data is downloaded unasked: not while busy or before login, the position while following the device, the zoom while browsing, the 200 m around a failed download |
 | `core/osm/UploadReminderTest.kt` | When uploading is suggested: 50 and 51 pending edits, two hours to the millisecond, nothing pending, a clock that was set back |
-| `core/types/PoiTypesTest.kt` | Every listed type gives an object the app lists, with its own key as main key and the label the rest of the app shows; no type twice; the common choices; the tags that go with a type; the types for elderly people and what their shared main tag stands for; search by label, value and synonym, its ranking, accents and punctuation, the limit; which typed tags are accepted and which are not |
+| `core/types/PoiTypesTest.kt` | Every listed type gives an object the app lists, with its own key as main key and the label the rest of the app shows; no type twice; the common choices; the tags that go with a type; the types for elderly people and what their shared main tag stands for; the nail salon, its English and French search words, and the plain beauty salon beside it; search by label, value and synonym, its ranking, accents and punctuation, the limit; which typed tags are accepted and which are not |
 | `core/types/TypeChangeTest.kt` | Exchanging the type: what else stays, the tags that go with the old type, a closed place, a second kind of place, the old type again; what counts as another type and what does not |
 | `core/hours/OpeningHoursTest.kt` | Parsing, formatting, round trips, raw rules, closing time, suggested days |
 | `core/hours/DayNamesTest.kt` | Day names of each language into `Mo`…`Su`, dots and accents, English left alone, the same abbreviation read in the language of the text, the cleaned value parsing |
+| `core/hours/SignHoursTest.kt` | [From a photo](#from-a-photo): the two values from the field; every spelling of a time, the 12-hour clock with one "am" or "pm" for both ends, midnight as closing time; what joins the ranges of a day; times without days continuing the rule before; words for several days, `24h/24` and `7j/7`; the words between days and times in each language; several rules without a `;` and when they keep their comma; valid values coming back unchanged; parts not understood kept as written; repairing twice; empty values |
+| `core/ai/SignNameTest.kt` | [A name read in capitals](#a-name-read-in-capitals): which names count as being in capitals and which are left alone; capitals and small letters in the Latin, Cyrillic and Greek alphabets, what stands between the words; link words in six languages, articles inside a phrase and at the start of the name proper; words with an apostrophe; the typographic apostrophe, the accents, `à` and `Thé` in France and none of them elsewhere; acronyms, Roman numerals, numbers and abbreviations; the answer of the brand index; the letter I in Turkey; that every word of the French list has an accent to bring back |
 | `core/cuisine/CuisineTest.kt` | Where the chooser applies, reading and writing the tag, toggling, labels, hand-typed values, suggestions per kind of place and country, search ranking and synonyms; every value in the suggestion lists and the country map is checked to be a listed value |
 | `core/links/LinksTest.kt` | What a code holds (forms of an address, tracking parameters, Wi-Fi and other content), website or menu, every social network with pages that are not profiles, forwarders, redirects within a site, the move to `https`, which key, listing and display, opening a stored value, the length limit |
 | `core/osm/OsmXmlTest.kt` | XML parsing (positions of ways and relations, which objects are members), XML writing and escaping, boxes |
-| `core/nsi/NsiTest.kt` | Region lookup, filtering by location, search ranking and applying, against the brand files of the build (Paris and Austin), and one real brand recognised by its name. The data changes daily, so the test only names large brands that have been in NSI for years – Carrefour City, Crédit Agricole, Picard, Au Bureau, H-E-B; if one of them is renamed upstream the test has to follow |
-| `core/nsi/BrandMatchTest.kt` | Recognising a brand and completing its tags, against a small index of invented brands written into the test: whole name only, spelling as a separate choice, what is kept and what is brought in line, preserved keys, an object that names the brand already (also one of two namesakes), an object that names another brand – what is replaced and removed, the old brand's name when the index knows it, an operator id, preserved keys – a ruled-out brand and how a refusal is written, other and related kinds of place, closed premises, two brands of one name, an entry without id, a brand not present here, recognition by `brand` and by `operator`, cash machines, the operator of a brand |
+| `core/nsi/NsiTest.kt` | Region lookup, filtering by location, search ranking and applying, against the brand files of the build (Paris and Austin), and one real brand recognised by its name. The data changes daily, so the test only names large brands that have been in NSI for years – Carrefour City, Crédit Agricole, Picard, Au Bureau, H-E-B; if one of them is renamed upstream the test has to follow. Also three of them read in capitals and given their spelling |
+| `core/nsi/BrandMatchTest.kt` | Recognising a brand and completing its tags, against a small index of invented brands written into the test: whole name only, spelling as a separate choice, what is kept and what is brought in line, preserved keys, an object that names the brand already (also one of two namesakes), an object that names another brand – what is replaced and removed, the old brand's name when the index knows it, an operator id, preserved keys – a ruled-out brand and how a refusal is written, other and related kinds of place, closed premises, two brands of one name, an entry without id, a brand not present here, recognition by `brand` and by `operator`, cash machines, the operator of a brand; and, against a second small index, how a brand writes a name read in capitals: its own spelling when only case, accents and apostrophe differ, by its operator, the name as read for an acronym with dots or for two spellings, nothing for other punctuation, an extra name to match on, an unknown name or a brand not present here |
 | `data/OsmApiTest.kt` | The HTTP client against a local fake server: request paths, headers and bodies of download, upload, creation and `DELETE`, the question whether a way uses a node, the split on "too many nodes", how 401 / 409 / 410 are understood |
 | `data/UploaderTest.kt` | A whole upload against a fake server and an in-memory store: a tag edit, a newer version that is merged, a tag both have changed, an edit that waits for an answer (among others and alone), an edit the server already has, one refused object among others, a refused login; deleting a node, marking a way and a member node as gone (never `DELETE`), the fallback after 412, a removal that is dropped after 409 on either path, an object already deleted, nothing pending; a new POI created and stored under the server's id, a refused creation (also with 404) that stays pending; a move with and without tag changes, a node that turns out to be part of a way (with tag changes and alone), a node known to be a member, a move redone after a conflict, a move the server already has, a moved node that is gone |
 | `core/survey/SurveyRulesTest.kt` | Which fix may give a scan its position (accuracy, age, 0/0); which cells are kept, per radio, with the numbers Android uses for "unknown", optional values out of range, age, doubles; which access points are kept (hidden, `_nomap`, `_optout`, address forms, age); when a scan is due and kept (distance, interval, the throttled interval); counting days of use, when the suggestion is first due and when it returns (thirty days of use after each showing, never while the limit is off); the stored JSON read back, with unreadable entries |
@@ -3330,9 +3664,35 @@ keys W A S D to turn round and move up to the poster, which is behind the starti
 The emulator shows a new picture a few seconds late, so the first scan after a change may still
 read the previous code.
 
+**A name in capitals, on the emulator** (2026-12-22, a read-only copy at the BHV position): with
+the method "OCR + AI parsing" and a poster reading `PHARMACIE DE L'EGLISE`, the review opened
+from the quick menu showed the name "Pharmacie de l’Église", and under "Show OCR text" the
+capitals as they were read; a poster reading `IKEA` gave "IKEA", from the brand index. Gemini
+Nano does not exist on the emulator, so the text was parsed by the fallback without a model. Not
+tried: Gemini Nano and Claude as readers – their answer goes through the same step – the AI icon
+of the editor, and saving the result. Without a window the camera cannot be turned by hand: the
+emulator was started with `-grpc <port>` and the camera put in front of the poster with two
+`setPhysicalModel` calls on that port, position (−2.3, 0.32, 2.7) and rotation (0, −150, 0).
+
 The [app icon](#app-icon) was looked at on the same emulator's home screen, under its round
 mask. The one-colour version for themed icons was only checked as a drawing of the same paths
 in a browser, not on a launcher with themed icons switched on.
+
+**The street map of OpenFreeMap** (2026-12-22, on a read-only copy of the emulator, at the BHV):
+
+- the map with street names and its own POI icons under the markers; sharp at the maximum zoom;
+  the switch to aerial imagery and back, the attribution changing with it;
+- a tap on a marker, a tap beside it, a long press, and the placing mode with "Next" enabled;
+- without a connection: the whole map when the library still had it from an earlier start; the
+  markers and the position on the plain background when its cache had been deleted, and the map
+  filling in by itself once the connection was back;
+- walking (a new position every second for 40 s, starting from a deleted cache at the default
+  zoom): one request per tile and none dropped. Before the camera was kept off whole zoom
+  levels, the same walk requested a tile of zoom 12 two or three times and dropped it at least
+  once in two runs out of three.
+
+Not tried: a slow connection (the emulator's speed setting had no effect on the downloads), and
+a real phone.
 
 ## Not done
 
@@ -3415,12 +3775,22 @@ Deliberate limits of this first version:
 - The OpenCelliD token is stored as it is typed, in the app's preferences, like the other
   settings; it is in the app's backup. It is checked only by using it.
 - No offset correction for aerial imagery. No zoom-to-fit of the listed POIs.
+- A name the AI scanner reads in capitals gets its accents back only in France and only for a
+  list of words, and an acronym with a vowel that is no known brand becomes a word ("Ratp"): see
+  [A name read in capitals](#a-name-read-in-capitals).
+- Opening hours read from a photo are put into `opening_hours` syntax only part by part, where
+  every word of a part is known ([From a photo](#from-a-photo)); any other part stays as the
+  model wrote it, and the review then says that it could not be fully parsed. The app has no
+  full validator of the syntax. Without a model (`OcrFallbackParser`), a line of the sign counts
+  as opening hours only when it holds an abbreviated English or French day (`Mo`, `Mon`, `Lun`)
+  or the word "Open" or "Hours", and after it a time with minutes: "Lundi 9h-19h" is not picked
+  up.
 - The whole UI is in English.
 
 Loose ends:
 
-- The User-Agent has no contact address or URL yet; the OSM tile usage policy asks for one
-  before wider distribution.
+- The User-Agent has no contact address or URL yet. The OSM tile usage policy asked for one
+  before wider distribution; since 2026-12-22 the app no longer uses those tiles.
 - Overlapping markers are not spread apart.
 
 ## Porting to iOS
@@ -3429,7 +3799,7 @@ Loose ends:
 |---|---|---|
 | `core/` (pure Kotlin) | Swift, file by file | Uses only strings, maps, sets, regular expressions, dates, Unicode normalisation, JSON |
 | JUnit tests | XCTest | Translate together with `core/`; `NsiTest` needs the two brand files in the test bundle |
-| MapLibre Native Android | MapLibre Native iOS | Same style JSON, same sources and layers; set the User-Agent through the network configuration |
+| MapLibre Native Android | MapLibre Native iOS | The same style file (`map/bright.json`) from the bundle; add imagery and the app's layers when it has loaded; keep the camera off whole zoom levels ([Map](#map)); set the User-Agent through the network configuration |
 | OkHttp | URLSession | Set the User-Agent on every request |
 | SAX parser | `XMLParser` | Also event-based, so the parser translates directly |
 | SQLiteOpenHelper | SQLite (directly or through GRDB) | Same schema; a new app can start at version 3 |
@@ -3516,7 +3886,11 @@ Still There is licensed under Apache-2.0, see [LICENSE](LICENSE).
 
 | What | Licence | How it is used |
 |---|---|---|
-| OpenStreetMap data and map tiles | ODbL / tile usage policy | Downloaded at run time; credited on the map and in the menu |
+| OpenStreetMap data | ODbL | Downloaded at run time, and what the street map is drawn from; credited on the map and in the menu |
+| OpenFreeMap | A free public service, see its [terms](https://openfreemap.org/tos/); its code is MIT | Map tiles, fonts and icons of the street map at run time; credited on the map and in the menu |
+| OpenMapTiles | BSD-3-Clause, design CC BY 4.0 | The schema of those tiles; credited on the map, as its licence asks |
+| "Bright" map style (OpenFreeMap's fork of OSM Bright GL Style) | BSD-3-Clause, design CC BY 4.0 | An unchanged copy is bundled as `map/bright.json`; named in the menu |
+| Noto Sans, Maki icons | SIL Open Font License 1.1, CC0 | The lettering and the icons of the street map, fetched from OpenFreeMap at run time |
 | Esri World Imagery | Esri terms of use | Tiles at run time; credited on the map |
 | name-suggestion-index | BSD-3-Clause | Data converted into `nsi.jsonl` and `regions.jsonl` |
 | country-coder | ISC | Border data converted into `regions.jsonl` |
@@ -3894,3 +4268,59 @@ Still There is licensed under Apache-2.0, see [LICENSE](LICENSE).
   OpenCelliD, the menu entry is called "Cell towers and Wi-Fi", and the number of networks seen
   today moved from the notification to its status lines. `PRIVACY.md` and `README.md` follow. See
   [Survey](#survey). Unit tests pass (366); checked on the emulator.
+- **2026-12-22** – "Nail salon" among the types for a new POI and for "Change…": `shop=beauty` +
+  `beauty=nails`, also found as "manicure", "pedicure", "manucure", "onglerie" and "ongles"
+  ([What kind of place](#what-kind-of-place)). A beauty salon on the map whose `beauty` is `nails`
+  alone is labelled "Nail salon" everywhere ([Labels](#labels)), and `beauty` now goes with
+  `shop=beauty` when the kind of place is changed. "Beauty salon" is no longer found as "nails" or
+  "manicure". Changed: the list in `core/types/PoiTypes.kt` (338 types), `PoiLabel.type`. Tests:
+  366 → 368 (`PoiTypesTest`, `PoiRulesTest`, more in `TypeChangeTest`). Checked on the emulator:
+  the search for "manucure" and the editor of a new nail salon with its two tags (nothing was
+  uploaded).
+- **2026-12-22** – The build works again with entries of name-suggestion-index that have no `id`
+  yet. That day's download had twelve, one of them a bank, and `tools/build_nsi.py` stopped at the
+  template that makes cash machines out of banks (`KeyError: 'id'`), so nothing could be built.
+  Such an entry now matches no `templateInclude` / `templateExclude` pattern
+  ([Bundled data](#bundled-data)). No change in the app.
+- **2026-12-22** – The release APK can be built on GitHub: `.github/workflows/apk.yml` builds and
+  signs it, and a tag `v<versionName>` publishes it as a GitHub release for testers. For that,
+  `app/build.gradle.kts` signs a release when the properties `signing.storeFile`,
+  `signing.storePassword`, `signing.keyAlias` and `signing.keyPassword` are given; without them
+  nothing changes. See [Releases on GitHub](#releases-on-github). No change in the app. Checked
+  on the Mac with a throwaway key: signed with the properties, unsigned without. The workflow
+  itself has not run yet: it needs the variable and the secrets first.
+- **2026-12-22** – The street map comes from OpenFreeMap instead of the tile servers of
+  OpenStreetMap: vector tiles drawn with OpenFreeMap's "Bright" style, of which the app bundles a
+  copy (`app/src/main/assets/map/bright.json`). Aerial imagery is now a layer added in code, and
+  the street map is hidden while it shows. The attribution on the map reads "OpenFreeMap ©
+  OpenMapTiles Data from OpenStreetMap"; the credits in the menu, `PRIVACY.md` and `README.md`
+  follow. The camera is kept off whole zoom levels, and the app's map layers are called
+  `stillthere-…`: see [Map](#map) for both. House numbers are no longer on the map. Changed:
+  `ui/MapPane.kt`, the name of a constant in `ui/MainScreen.kt`, the credits in `ui/Dialogs.kt`,
+  comments in `StillThereApp.kt`. No unit test covers the map; checked on the emulator, see the
+  end of [What has been verified](#what-has-been-verified).
+- **2026-12-22** – A name the AI scanner reads in capitals is shown in the review in ordinary
+  capitalisation: `PHARMACIE DE L'EGLISE` becomes "Pharmacie de l’Église". A name the brand index
+  knows gets the index's spelling ("IKEA", "Lidl", "Crédit Agricole"); acronyms without a vowel,
+  Roman numerals and words with a digit stay; link words and articles inside a phrase are small;
+  in France accents come back from a list of 396 words, the apostrophe becomes `’`, and a lone
+  `A` is `à`. A name with a single small letter is not touched, and neither is what the user
+  types in the review. See [A name read in capitals](#a-name-read-in-capitals). New:
+  `core/ai/SignName.kt`, `NsiIndex.spelling`, `NsiText.unaccented`, called from
+  `MainViewModel.onAiPhotoCaptured`; the prompts are unchanged. Tests: 368 → 387 (`SignNameTest`,
+  one each in `BrandMatchTest` and `NsiTest`). Checked on the emulator with the OCR method; not
+  with Gemini Nano or Claude.
+- **2026-12-22** – Opening hours read from a photo are put into `opening_hours` syntax before
+  they are shown and stored. The models had returned `Mo-Sa 11h-13h/14h-19h` and
+  `Mo-Fr 12h-15h; 18h-22h; Week End 18h-22h`; these now become `Mo-Sa 11:00-13:00,14:00-19:00`
+  and `Mo-Fr 12:00-15:00,18:00-22:00; Sa,Su 18:00-22:00`. Times in the usual spellings (`11h`,
+  `9h30`, `9.30`, `5pm`, `9-18`) become `hh:mm`, the ranges of the same days are joined by a
+  comma, times without days continue the rule before them, "week-end" and "tous les jours" become
+  days, "du lundi au vendredi de 9h à 12h" is read, and a part that is not understood stays as
+  written. Both prompts and the description in Gemini Nano's schema now spell out the syntax.
+  The review says "Parsed cleanly" only when every rule can be read, no longer when one can. See
+  [From a photo](#from-a-photo). New: `core/hours/SignHours.kt`,
+  `PoiExtractionPrompt.OPENING_HOURS_RULE`; changed: `PoiExtractionNormalizer.cleanOpeningHours`,
+  `ExtractedPoiSchema`, `AiReviewDialog`. Tests: 387 → 405 (`SignHoursTest`, two in
+  `PoiScanResultTest`). Builds and unit tests pass; not checked on a device, and not with Gemini
+  Nano or Claude.

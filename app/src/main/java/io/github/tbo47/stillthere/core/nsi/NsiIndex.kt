@@ -216,6 +216,35 @@ class NsiIndex private constructor(
         }
     }
 
+    /**
+     * How the index writes a [name] that was read in capitals off a sign, or null when it cannot
+     * tell:
+     *
+     * - its own spelling when only the capitals differ, and the accents and the form of the
+     *   apostrophe that go with them: "LIDL" is "Lidl", "CREDIT AGRICOLE" is "Crédit Agricole",
+     *   "IKEA" stays "IKEA";
+     * - [name] as it was read when the index writes it in capitals too, but not letter for letter
+     *   ("APC" for "A.P.C."), or has two spellings of which one is in capitals: an acronym is not
+     *   to be made a word, and the rest is for the box about the brand to settle;
+     * - null otherwise: a name the index does not know, knows only as another name of a brand, or
+     *   writes with other spaces and punctuation ("GRAND OPTICAL" for "GrandOptical").
+     *
+     * As in [match] it must be the whole name, but the kind of place does not matter: a brand is
+     * written the same on whatever carries its name.
+     */
+    fun spelling(name: String): String? {
+        val wanted = NsiText.simplify(name)
+        if (wanted.isEmpty()) return null
+        val written = items
+            .filter { wanted in it.fullKeys }
+            .flatMap { item -> item.tags.filterKeys { isSearched(it) }.values }
+            .filter { NsiText.simplify(it) == wanted }
+            .distinct()
+        val read = NsiText.unaccented(name)
+        written.singleOrNull { NsiText.unaccented(it) == read }?.let { return it }
+        return name.takeIf { written.any { w -> w.any(Char::isUpperCase) && w.none(Char::isLowerCase) } }
+    }
+
     /** `Q1; Q2` -> [Q1, Q2]: a few objects list more than one id in a tag. */
     private fun idsIn(value: String?): List<String> =
         value.orEmpty().split(';').map { it.trim() }.filter { it.isNotEmpty() }
@@ -282,7 +311,7 @@ class NsiIndex private constructor(
                 val names = LinkedHashSet<String>()
                 names.add(displayName)
                 for ((k, v) in tags) {
-                    if (k.substringBefore(':') in SEARCHED_KEYS && "wiki" !in k) names.add(v)
+                    if (isSearched(k)) names.add(v)
                 }
                 o["m"]?.jsonArray?.forEach { names.add(it.jsonPrimitive.content) }
 
@@ -322,6 +351,9 @@ class NsiIndex private constructor(
 
         private val SEARCHED_KEYS = setOf("name", "brand", "operator", "short_name", "alt_name", "official_name")
 
+        /** A tag that holds a name of the entry, in any language: `name`, `brand:en`, not `brand:wikidata`. */
+        private fun isSearched(key: String): Boolean = key.substringBefore(':') in SEARCHED_KEYS && "wiki" !in key
+
         /** The tags of an object that can give its brand away, in the order they are tried. */
         private val MATCHED_KEYS = listOf("name", "brand", "operator")
     }
@@ -330,6 +362,7 @@ class NsiIndex private constructor(
 /** Text normalisation shared by the index and the queries against it. */
 object NsiText {
     private val WORD_SEPARATORS = Regex("[\\s\\-_/.,:;'’()&+]+")
+    private val MARKS = Regex("\\p{M}+")
     private const val MAX_WORDS = 8
 
     /**
@@ -355,6 +388,14 @@ object NsiText {
         }
         return sb.toString()
     }
+
+    /**
+     * A name without what capitals change on a sign: the case, the accents, and the form of the
+     * apostrophe. Unlike [simplify] it keeps spaces and punctuation, so "CREDIT AGRICOLE" equals
+     * "Crédit Agricole" but "APC" does not equal "A.P.C.".
+     */
+    fun unaccented(text: String): String =
+        Normalizer.normalize(text.trim(), Normalizer.Form.NFD).replace(MARKS, "").replace('’', '\'').lowercase()
 
     /** The words of a name as they are written, split at spaces and punctuation. */
     fun words(name: String): List<String> = name.split(WORD_SEPARATORS).filter { it.isNotEmpty() }

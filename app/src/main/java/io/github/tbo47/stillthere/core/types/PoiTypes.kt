@@ -43,7 +43,8 @@ class PoiType(
  * tag for auctions. Anything else can still be typed as `key=value` ([custom]).
  *
  * Places for elderly people are social facilities in OpenStreetMap; only further tags say which
- * kind. They are types of their own that share the main tag `amenity=social_facility`.
+ * kind. They are types of their own that share the main tag `amenity=social_facility`. The nail
+ * salon is one more of that sort: a beauty salon (`shop=beauty`) with `beauty=nails`.
  */
 object PoiTypes {
 
@@ -96,7 +97,7 @@ object PoiTypes {
         amenity=doctors + healthcare=doctor | gp, general practitioner, physician, surgery, medical practice
         tourism=guest_house | bed and breakfast, b&b, bnb, pension
         amenity=pub | tavern, inn
-        shop=beauty | nail salon, nails, spa, waxing, manicure
+        shop=beauty | spa, waxing
         amenity=social_facility | shelter, food bank
         amenity=townhall | city hall, council, mairie
         shop=car | car dealership, auto dealer
@@ -177,6 +178,7 @@ object PoiTypes {
         shop=funeral_directors | undertaker, funeral home
         shop=copyshop | printing, print shop, photocopy
         shop=motorcycle | motorbike, scooter
+        shop=beauty + beauty=nails | manicure, pedicure, manucure, onglerie, ongles
         shop=dry_cleaning | dry cleaning, pressing
         office=telecommunication | telecom
         shop=farm

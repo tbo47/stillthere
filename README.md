@@ -39,4 +39,4 @@ See [IMPLEMENTATION.md](IMPLEMENTATION.md) for build setup, design details and t
 
 ## Credits
 
-Data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Full credits and licences are in [IMPLEMENTATION.md](IMPLEMENTATION.md#credits-and-licences).
+Data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Street map by [OpenFreeMap](https://openfreemap.org) © [OpenMapTiles](https://www.openmaptiles.org/). Full credits and licences are in [IMPLEMENTATION.md](IMPLEMENTATION.md#credits-and-licences).

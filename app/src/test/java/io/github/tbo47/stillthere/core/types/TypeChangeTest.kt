@@ -33,6 +33,13 @@ class TypeChangeTest {
         val general = PoiTypes.find("amenity=social_facility")!!.tags
         assertEquals(general, TypeChange.apply(nursingHome, general))
         assertEquals(nursingHome, TypeChange.apply(general, nursingHome))
+
+        val nailSalon = PoiTypes.ALL.first { it.label == "Nail salon" }.tags
+        val beautySalon = PoiTypes.find("shop=beauty")!!.tags
+        assertEquals(nailSalon, TypeChange.apply(beautySalon + ("beauty" to "waxing"), nailSalon))
+        assertEquals(beautySalon, TypeChange.apply(nailSalon, beautySalon))
+        assertEquals(supermarket + ("level" to "0"), TypeChange.apply(nailSalon + ("level" to "0"), supermarket))
+        assertFalse("still a beauty salon", TypeChange.isAnotherType(beautySalon, nailSalon))
     }
 
     @Test

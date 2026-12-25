@@ -27,9 +27,8 @@ class StillThereApp : Application() {
         super.onCreate()
         MapLibre.getInstance(this)
         container = AppContainer(this)
-        // Map tiles are fetched by MapLibre, which would otherwise send its own generic
-        // User-Agent. The OpenStreetMap tile servers refuse those ("403 Access blocked"): their
-        // usage policy asks every app to identify itself.
+        // MapLibre fetches the map's style, tiles, fonts and icons itself and would send its own
+        // generic User-Agent. The app names itself to the map servers as it does to all others.
         HttpRequestUtil.setOkHttpClient(container.tileHttp)
     }
 }
@@ -48,7 +47,7 @@ class AppContainer(context: Context) {
         .addInterceptor(identify)
         .build()
 
-    /** For the map tiles; shares the connection pool but keeps the default, shorter timeouts. */
+    /** For all the map downloads; shares the connection pool but keeps the default, shorter timeouts. */
     val tileHttp: OkHttpClient = OkHttpClient.Builder()
         .connectionPool(http.connectionPool)
         .addInterceptor(identify)
