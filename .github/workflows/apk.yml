@@ -59,6 +59,7 @@ jobs:
           printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
           ./gradlew assembleRelease \
             -Posm.oauth.clientId="$OSM_CLIENT_ID" \
+            -Pupdate.github="$GITHUB_REPOSITORY" \
             -Psigning.storeFile="$RUNNER_TEMP/release.keystore" \
             -Psigning.storePassword="$SIGNING_STORE_PASSWORD" \
             -Psigning.keyAlias="$SIGNING_KEY_ALIAS" \

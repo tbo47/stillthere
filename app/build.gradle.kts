@@ -22,6 +22,15 @@ val localProps = Properties().apply {
 fun localProp(name: String, default: String = ""): String =
     (localProps.getProperty(name) ?: providers.gradleProperty(name).orNull ?: default).trim()
 
+// The repository whose releases the app checks for a newer version of itself: "owner/name".
+// Only -Pupdate.github=… sets it, as the workflow that publishes the APK on GitHub does. It is
+// deliberately not read from local.properties, which the bundle for the Play Store is built
+// with as well: that one must not look for updates. See IMPLEMENTATION.md, "Update check".
+val updateRepo = providers.gradleProperty("update.github").orNull.orEmpty().trim()
+if (updateRepo.isNotEmpty() && !Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+").matches(updateRepo)) {
+    throw GradleException("update.github must be owner/name, as in tbo47/stillthere: '$updateRepo'")
+}
+
 android {
     namespace = "io.github.tbo47.stillthere"
     compileSdk {
@@ -42,6 +51,8 @@ android {
         buildConfigField("String", "OSM_CLIENT_ID", "\"${localProp("osm.oauth.clientId")}\"")
         // "live" = openstreetmap.org, "dev" = master.apis.dev.openstreetmap.org (sandbox).
         buildConfigField("String", "OSM_SERVER", "\"${localProp("osm.server", "live")}\"")
+        // Empty: this build does not check for updates.
+        buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
     }
 
     // The key of a release built outside Android Studio (GitHub Actions, a terminal): see
@@ -56,6 +67,16 @@ android {
                 // A PKCS12 keystore has one password for the store and its keys.
                 keyPassword = localProp("signing.keyPassword").ifEmpty { localProp("signing.storePassword") }
             }
+        }
+    }
+
+    // The update check is in every debug build, where it sleeps unless update.github is given,
+    // so that Android Studio and the unit tests see its code. A release has it only with
+    // update.github; any other gets empty stand-ins and contains nothing of it.
+    sourceSets {
+        getByName("debug") { kotlin.directories.add("src/updateCheck/java") }
+        getByName("release") {
+            kotlin.directories.add(if (updateRepo.isEmpty()) "src/noUpdateCheck/java" else "src/updateCheck/java")
         }
     }
 

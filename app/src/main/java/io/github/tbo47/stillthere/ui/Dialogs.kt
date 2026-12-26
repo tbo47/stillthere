@@ -339,6 +339,7 @@ fun MenuDialog(
 
                 Spacer(Modifier.height(16.dp))
                 Text("About", style = MaterialTheme.typography.titleSmall)
+                UpdateMenuLine() // in the APK from GitHub only
                 Text(
                     "Version ${BuildConfig.VERSION_NAME}" +
                         (if (BuildConfig.OSM_SERVER == "dev") " · OSM sandbox server" else "") +

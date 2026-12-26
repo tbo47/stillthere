@@ -1,6 +1,6 @@
 # Privacy policy – Still There – POI survey
 
-*Last updated: 22 December 2026*
+*Last updated: 25 December 2026*
 
 Still There – POI survey ("the app", package `io.github.tbo47.stillthere`) helps OpenStreetMap
 contributors keep shops, restaurants and other places on the map up to date. It is an open-source
@@ -56,6 +56,13 @@ networks whose name ends in "_nomap" are never recorded.
 **Websites in QR codes.** When you scan a QR code, the app asks the web server the code points to
 where the link leads (a request for headers only), so that the final address can be stored. That
 server sees your IP address.
+
+**GitHub** (only if you installed the app from its GitHub page; the version from Google Play does
+not do this). When you open the app, at most once a day, it asks GitHub (api.github.com, GitHub,
+Inc.) whether a newer version has been published. Like any website, GitHub sees your IP address,
+and the request names the app and its version. Nothing else is sent, and no GitHub account is
+needed. If you then choose "Download", your browser opens the new version's file on github.com.
+See the [GitHub privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 
 **Reading signs with AI (optional).** The app shows an AI button on each place; you can hide it in
 the app's menu. No photo is read or sent until you tap the button, choose one of the methods below

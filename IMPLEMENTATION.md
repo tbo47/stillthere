@@ -27,6 +27,7 @@ Contents:
 [Map](#map) ·
 [Location](#location) ·
 [Survey](#survey) ·
+[Update check](#update-check) ·
 [Tests](#tests) ·
 [What has been verified](#what-has-been-verified) ·
 [Not done](#not-done) ·
@@ -74,7 +75,7 @@ POIs that are gone. It never changes the shape of a way or a relation (see [Not 
 | Project | Android Studio project, one module `app`, Kotlin + Jetpack Compose |
 | Toolchain | Android Gradle Plugin 9.5.3 (its built-in Kotlin, 2.2.10), Gradle 9.6.0, compile/target SDK 37, minimum SDK 35 |
 | Application id | `io.github.tbo47.stillthere` (also the Kotlin package and the `namespace`) |
-| Version | `0.2` (`versionName` in `app/build.gradle.kts`; it ends up in the changeset tag `created_by` and in the User-Agent), `versionCode` 2 |
+| Version | `0.3` (`versionName` in `app/build.gradle.kts`; it ends up in the changeset tag `created_by` and in the User-Agent), `versionCode` 3 |
 
 From a terminal, Gradle needs a JDK; the one bundled with Android Studio works:
 
@@ -156,13 +157,17 @@ in `local.properties` do it for `./gradlew assembleRelease` on one's own machine
 unsigned and cannot be installed. Android Studio's "Generate Signed App Bundle or APK" brings its
 own key and is not affected.
 
+The workflow also passes `update.github` with the name of the repository it runs in. That puts
+the [update check](#update-check) into this APK, and into no other build.
+
 What a tester has to know:
 
 - The app needs Android 15 or later (`minSdk` 35). The APK is about 107 MB.
 - The download is on `https://github.com/tbo47/stillthere/releases/latest`. The first time,
   Android asks whether the browser may install apps.
-- Nothing updates by itself: a new version is downloaded and installed the same way, over the
-  old one, and the data on the phone stays.
+- Nothing installs by itself. The app says when GitHub has a newer release
+  ([Update check](#update-check)); it is downloaded and installed the same way, over the old
+  one, and the data on the phone stays.
 - Android only accepts an update signed with the same key as the installed app, and with a
   `versionCode` that is not lower. So every release must be signed with the same keystore: lose
   it, and every tester has to uninstall first, which deletes the edits not yet uploaded.
@@ -172,7 +177,9 @@ What a tester has to know:
 
 ## How the code is organised
 
-Everything is under `app/src/main/java/io/github/tbo47/stillthere/`, in three layers.
+Everything is under `app/src/main/java/io/github/tbo47/stillthere/`, in three layers. The one
+exception is the [update check](#update-check), which has the same three layers in a folder of
+its own, `app/src/updateCheck/java/`, because not every build may contain it.
 
 | Folder | What it holds | Port to iOS |
 |---|---|---|
@@ -246,8 +253,12 @@ File by file:
 | `ui/ConflictDialog.kt` | The question which of two versions of a POI is right |
 | `ui/GpsGate.kt` | The dialog that covers everything until the GPS can be used ([The GPS gate](#the-gps-gate)) |
 | `ui/SurveyUi.kt` | The button in the corner of the map, the explanation shown once, the suggestion, and the "Cell towers and Wi-Fi" dialog ([Survey](#survey)) |
+| `core/update/AppUpdate.kt` (in `app/src/updateCheck/java/…`) | The rules of the update check: when GitHub is asked, which version is later, what its answer means ([Update check](#update-check)). No Android import |
+| `data/Updates.kt` (same folder) | Asks GitHub for the latest release and keeps the answer |
+| `ui/UpdateUi.kt` (same folder) | `UpdateHost`, which starts the check and shows the offer, and `UpdateMenuLine` |
+| `data/Updates.kt`, `ui/UpdateUi.kt` (in `app/src/noUpdateCheck/java/…`) | Empty stand-ins for the two above, compiled into a release that must not contain the check |
 | `tools/build_nsi.py` | Converts name-suggestion-index into the two brand files; run by the build |
-| `app/build.gradle.kts` | Besides the usual: the tasks `fetchNsi`, `fetchBorders` and `generateNsi` that download and convert the brand data, and the key of a release built outside Android Studio |
+| `app/build.gradle.kts` | Besides the usual: the tasks `fetchNsi`, `fetchBorders` and `generateNsi` that download and convert the brand data, the key of a release built outside Android Studio, and which of the two update-check folders a build is compiled from |
 | `.github/workflows/apk.yml` | Builds the signed APK on GitHub and publishes it as a release ([Releases on GitHub](#releases-on-github)) |
 
 The editor is drawn on top of the main screen rather than navigated to, so the map view stays
@@ -615,7 +626,8 @@ selected; a tap takes effect at once on everything that shows whether a POI is c
 [Check dates](#check-dates); the note above them says that schools, hospitals, churches and the
 like always stay green for 12 months), "Remove downloaded data" (pending changes are kept),
 "Cell towers and Wi-Fi…" (which opens the dialog described under [Settings](#settings)), "AI sign & menu
-scanner" (the chosen method, a switch "Show the AI button on a POI", and "AI settings…"), version, and
+scanner" (the chosen method, a switch "Show the AI button on a POI", and "AI settings…"), the version (in the APK from GitHub with a line above it while a newer
+release is known, see [Update check](#update-check)), and
 the credits required by the data and software licences (OpenStreetMap, OpenFreeMap and
 OpenMapTiles with the OSM Bright style, Esri, the name-suggestion-index, country-coder, MapLibre
 Native, ZXing).
@@ -3269,9 +3281,119 @@ limit is on. When the user comes back with the limit off, scans simply come ever
 | Bluetooth, GNSS measurements, log files, MQTT, a map of the survey | Yes | No | Not asked for |
 | Upload | A scheduled job (WorkManager), started by the user or automatically | By itself, when a scan is stored, at most every 5 minutes | There is no screen for it, and what waits can wait until the app is next open |
 
+## Update check
+
+The APK published on GitHub ([Releases on GitHub](#releases-on-github)) tells its user when a
+newer release is there. Nothing else would: no store looks after an APK that was installed by
+hand. The app from Google Play must not do this – Play updates what it installed, and forbids
+an app to update itself in any other way – so the check exists only in the build for GitHub.
+It points to the download and no more: the app fetches and installs nothing itself, and asks
+for no permission to.
+
+### Which build has it
+
+| Build | Update check |
+|---|---|
+| A release with `-Pupdate.github=owner/name`: what the workflow builds, for the repository it runs in | In the build and switched on |
+| Any other release, such as the bundle Android Studio makes for Google Play | Not in the build at all |
+| A debug build with `-Pupdate.github=owner/name` | In the build and switched on, for trying it |
+| Any other debug build | In the build but asleep: it never asks |
+
+How this is done: the code is not in `app/src/main/` but in `app/src/updateCheck/java/`, in the
+usual packages (`core/update/AppUpdate.kt`, `data/Updates.kt`, `ui/UpdateUi.kt`).
+`app/build.gradle.kts` adds that folder to the debug build type always, so that Android Studio
+and the unit tests see the code, and to the release build type only with `update.github`. A
+release without it is compiled from `app/src/noUpdateCheck/java/` instead: a class `Updates` and
+two composables, `UpdateHost` and `UpdateMenuLine`, with nothing in them. These three names are
+all the rest of the app refers to (`AppContainer.updates`, one line in `MainActivity`, one in
+the menu). The repository reaches the code as `BuildConfig.UPDATE_REPO`, which is empty in a
+build that does not check.
+
+`update.github` is read from the Gradle command line only (`-P`). It is deliberately not read
+from `local.properties`, because the bundle for Google Play is built on the same machine with
+the same file, and it must not be written into `gradle.properties` either.
+
+Checked on 2026-12-25 by building both. The bundle of a plain `./gradlew bundleRelease` contains
+neither the address `api.github.com`, nor the classes `AppUpdate` and `UpdateMemory`, nor the
+texts below; what it has of the check are the three empty stand-ins and the empty constant. The
+APK of `./gradlew assembleRelease -Pupdate.github=tbo47/stillthere` contains all of it. To
+repeat the check on a bundle:
+
+```sh
+unzip -p app-release.aab 'base/dex/*' | grep -a -c api.github.com   # must print 0
+```
+
+### When GitHub is asked
+
+Whenever the app comes on screen, unless the [GPS gate](#the-gps-gate) is showing, and only if
+GitHub's last answer is a day old (`AppUpdate.CHECK_EVERY_MS`, 24 hours) or there has never
+been one (`AppUpdate.due`):
+
+- The day counts from an answer, whatever it says: "not found" and a refusal are answers too.
+- Without a connection, or after 15 seconds of waiting, there was no answer, and the app asks
+  again the next time it comes on screen.
+- An answer dated in the future, because the clock was changed, does not stop the questions.
+
+The request is `GET https://api.github.com/repos/<owner>/<name>/releases/latest` with the header
+`Accept: application/vnd.github+json` and the app's usual User-Agent, without login or token.
+GitHub allows 60 such requests an hour from one IP address. "Latest" leaves out drafts and
+pre-releases.
+
+### What the answer means
+
+`AppUpdate.parse` reads four things from the JSON object GitHub sends:
+
+| Field | Used for |
+|---|---|
+| `tag_name` | The version: the tag without a `v` in front |
+| `draft`, `prerelease` | With either of them true there is nothing to offer |
+| `assets[]` with `name`, `browser_download_url`, `size` | The first file whose name ends in `.apk`: its address is the download, its size is shown |
+| `html_url` | The page of the release: the download when it has no such file |
+
+Only addresses that begin with `https://github.com/` are taken; a release with neither a file
+nor a page of that kind is not offered. Nor is anything offered when the answer is not JSON, is
+not an object, or has no tag.
+
+Which version is later (`AppUpdate.isNewer`): both are numbers with dots between them, with or
+without a `v` in front, and are compared number by number from the left, a missing number
+counting as 0. So `0.10` is later than `0.9`, `0.3.1` is later than `0.3`, and `1.0` is the same
+as `1`. A version with anything else in it (`0.4-beta`) is never later than another, and
+nothing is later than an installed version of that kind.
+
+### What is kept
+
+In the SharedPreferences file `update`: `answered_at` (milliseconds since 1970) and, for a newer
+release, `version`, `url` and `bytes` (0 when the size is unknown). An answer that is understood
+replaces these three, or removes them when the latest release is not newer; an HTTP error leaves
+them as they are. They count only while the stored version is later than the app's own, so the
+notice is gone as soon as the update is installed, without another question.
+
+### The notice
+
+- **A dialog** right after an answer that told of a newer release: at most once a day, and
+  again every day until the app is updated. Title "Version 0.4 is available". Text: 'You have
+  version 0.3. "Download" fetches the new one from GitHub in your browser (107 MB). Open the
+  file once it is there to install it over this one: your changes and settings are kept.' and,
+  as a second paragraph, 'Not now? The download stays in the menu, under "About".' The size is
+  that of the APK, written the way the system writes file sizes
+  (`Formatter.formatShortFileSize`); without one the brackets are left out too. Buttons "Later"
+  and "Download"; a tap beside the dialog is "Later". The offer survives turning the phone.
+- **A line in the menu** above the version, under "About", for as long as a newer release is
+  known: "Version 0.4 is available" and a text button "Download".
+
+"Download" hands the address to the browser (`ACTION_VIEW`), which downloads the APK. The user
+opens it there, and Android asks whether to update the app. Without a browser nothing happens.
+
+Not there: a switch that turns the check off, the notes of the release, and a download inside
+the app.
+
+`PRIVACY.md` names GitHub among the services the app talks to, for this build only.
+
 ## Tests
 
-`./gradlew testDebugUnitTest` runs 405 JVM tests in `app/src/test/`; no device is needed.
+`./gradlew testDebugUnitTest` runs 428 JVM tests in `app/src/test/` and `app/src/testDebug/`; no
+device is needed. The second folder holds the tests of the [update check](#update-check),
+whose code a release without the check does not have.
 `NsiTest` reads the two brand files the build has just made (Gradle passes their folder as the
 system property `nsi.assets`), so it has to be started through Gradle, as Android Studio does.
 
@@ -3303,6 +3425,8 @@ system property `nsi.assets`), so it has to be started through Gradle, as Androi
 | `ui/EditorSessionTest.kt` | The question about the previous business's tags from typing to answer: removing the ticked ones, keeping all, the old name typed back, another name of the same brand, a picked brand, a new name saved earlier. The same after a change of type, by the chooser and by hand: another business, a correction, a new name after it, a confirmed name, no name, a closed place, a brand with and without something to overwrite, a wrong pick taken back, the cuisine chips, a POI that is being added |
 | `data/QrDecoderTest.kt` | Generated pictures: a code anywhere in the frame, turned, with a long address with accents, light on dark, at low contrast; a picture without a code |
 | `data/LinkResolverTest.kt` | Against a local fake server: `HEAD` only, the chain in order with relative and absolute `Location`, a circle, the limit of 4, targets that are no web address, errors, an unreachable server; and `https` first for a plain `http` address (asked once, fallback, redirect to `http`, explicit port) |
+| `core/update/AppUpdateTest.kt` (in `app/src/testDebug/`) | The update check's rules: once a day to the millisecond, an answer from the future, which version is later (with and without `v`, `0.10` and `0.9`, more numbers, versions that are not numbers), a newer release with its APK and size, the same and an older one, drafts and pre-releases, a release without APK, addresses outside GitHub, answers that are not understood |
+| `data/UpdatesTest.kt` (in `app/src/testDebug/`) | The update check against a fake GitHub with an in-memory store: the request, the offer and what is kept, the offer once seen, no second question within a day and the next one a day later, the release the app already is, no connection, a refusal, a repository without releases, what is known at the next start and after the update, a build without repository |
 
 These tests are the specification for a port: the same inputs must give the same outputs.
 
@@ -3694,6 +3818,22 @@ in a browser, not on a launcher with themed icons switched on.
 Not tried: a slow connection (the emulator's speed setting had no effect on the downloads), and
 a real phone.
 
+The update check (2026-12-25), on a read-only copy of the emulator and against the real release
+`v0.3` on GitHub, with a debug build made with `-Pupdate.github=tbo47/stillthere` whose
+`versionName` had been set back to 0.2:
+
+- the dialog with the version, the size and both buttons; "Later"; the line in the menu;
+- "Download" in the menu, which opened Chrome on the address of the APK;
+- no dialog after a restart on the same day, and the dialog again with the clock a day ahead;
+- a first start right after the emulator had booted got no answer: nothing was stored, and
+  the next start asked again;
+- a build of version 0.3 installed over it: no dialog and no line in the menu, although the
+  stored answer was still there;
+- an ordinary debug build did not ask GitHub, not a day later either.
+
+Not tried: downloading and installing the APK from the browser, which is Chrome's and
+Android's part, and a real phone.
+
 ## Not done
 
 Deliberate limits of this first version:
@@ -3879,6 +4019,9 @@ Things that cost time on Android and will have equivalents:
   the satellites only, pair a scan with the position at the moment its result arrives, and
   never upload from a simulator. `SurveyRulesTest`, `SurveyFormatsTest` and
   `SurveyUploaderTest` are the specification.
+- The [update check](#update-check) has no counterpart: an app from TestFlight or the App Store
+  is updated by them, and there is no installing a build from a web page. Leave `core/update/`
+  out.
 
 ## Credits and licences
 
@@ -4324,3 +4467,13 @@ Still There is licensed under Apache-2.0, see [LICENSE](LICENSE).
   `ExtractedPoiSchema`, `AiReviewDialog`. Tests: 387 → 405 (`SignHoursTest`, two in
   `PoiScanResultTest`). Builds and unit tests pass; not checked on a device, and not with Gemini
   Nano or Claude.
+- **2026-12-25** – Update check in the APK published on GitHub: when the app comes on screen it
+  asks GitHub, at most once a day, for the latest release, and offers a newer one in a dialog
+  ("Later" / "Download", which opens the APK's address in the browser) and in a line of the menu.
+  No other build has it: the code is in `app/src/updateCheck/`, which a release only gets with
+  `-Pupdate.github=owner/name` (the workflow passes it), and `app/src/noUpdateCheck/` holds empty
+  stand-ins. The bundle for Google Play was checked to contain none of it. See
+  [Update check](#update-check). New: `core/update/AppUpdate.kt`, `data/Updates.kt`,
+  `ui/UpdateUi.kt`, `BuildConfig.UPDATE_REPO`, `AppContainer.updates`; `PRIVACY.md` names GitHub.
+  Tests: 405 → 428 (`AppUpdateTest`, `UpdatesTest`, in `app/src/testDebug/`). Checked on the
+  emulator against the release v0.3.

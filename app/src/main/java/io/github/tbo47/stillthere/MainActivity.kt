@@ -50,6 +50,7 @@ import io.github.tbo47.stillthere.ui.MainViewModel
 import io.github.tbo47.stillthere.ui.MenuDialog
 import io.github.tbo47.stillthere.ui.SurveyHost
 import io.github.tbo47.stillthere.ui.TypeChooser
+import io.github.tbo47.stillthere.ui.UpdateHost
 import io.github.tbo47.stillthere.ui.UploadDialog
 import io.github.tbo47.stillthere.ui.rememberGpsGate
 import io.github.tbo47.stillthere.ui.theme.StillTherePOISurveyTheme
@@ -126,6 +127,8 @@ private fun App(viewModel: MainViewModel, webBase: String) {
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.stopLocation() }
     // The survey, also only while the app is on screen: started here, and here its two questions are asked.
     SurveyHost(active = gpsGate.need == null)
+    // In the APK from GitHub only: says when there is a newer release to download there.
+    UpdateHost(active = gpsGate.need == null)
 
     val aiPrefs by viewModel.aiPrefs.collectAsStateWithLifecycle()
 

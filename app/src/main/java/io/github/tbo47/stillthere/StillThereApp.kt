@@ -10,6 +10,7 @@ import io.github.tbo47.stillthere.data.OsmApi
 import io.github.tbo47.stillthere.data.OsmServer
 import io.github.tbo47.stillthere.data.PoiStore
 import io.github.tbo47.stillthere.data.Repository
+import io.github.tbo47.stillthere.data.Updates
 import io.github.tbo47.stillthere.data.ai.AiSettings
 import io.github.tbo47.stillthere.data.ai.PoiAiExtractor
 import io.github.tbo47.stillthere.data.survey.SurveyController
@@ -62,6 +63,8 @@ class AppContainer(context: Context) {
     /** The recording of cell towers and Wi-Fi networks while the app is on screen. */
     val survey = SurveyController(context, http, location.satellite)
     val aiSettings = AiSettings(context)
+    /** The check for a newer release on GitHub. It only exists in the APK published there. */
+    val updates = Updates(context, http)
     fun createAiExtractor(): PoiAiExtractor = PoiAiExtractor(http)
     val prefs = context.getSharedPreferences("app", Context.MODE_PRIVATE)
 }
