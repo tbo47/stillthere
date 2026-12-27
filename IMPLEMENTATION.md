@@ -25,6 +25,7 @@ Contents:
 [OpenStreetMap data](#openstreetmap-data) ·
 [OpenStreetMap login](#openstreetmap-login) ·
 [Map](#map) ·
+[POI icons](#poi-icons) ·
 [Location](#location) ·
 [Survey](#survey) ·
 [Update check](#update-check) ·
@@ -41,7 +42,8 @@ The app combines ideas for surveying on foot and leaves the rest out.
 
 | Wanted | Taken from | Where it is described |
 |---|---|---|
-| A map of where I am, with the POIs around me as numbered markers | This app | [Screens](#screens), [What counts as a POI](#what-counts-as-a-poi) |
+| A map of where I am, with every POI on it as a marker with its name; a tap selects one | This app | [Screens](#screens), [What counts as a POI](#what-counts-as-a-poi) |
+| A marker that shows what kind of place it is: a fork and knife for a restaurant | CoMaps, whose icons and whose choice of an icon for a tag are taken over | [POI icons](#poi-icons) |
 | Confirming that a POI is still there by updating `check_date` | This app | [Check dates](#check-dates) |
 | Entering opening hours as days plus time ranges, through three short dialogs | This app | [Opening hours](#opening-hours) |
 | Typing a name and getting the brand's tags from the name-suggestion-index | This app | [Name suggestions](#name-suggestions) |
@@ -61,9 +63,13 @@ GPS, though: the precise location has to be allowed and the phone's location swi
 ([The GPS gate](#the-gps-gate)). Once past that, the data of the place the user is at is fetched without asking
 ([Download](#download)).
 
-Beside the editing, and unless the user switches that off, the app records the cell towers and
+Beside the editing, and only once the user has switched that on, the app records the cell towers and
 Wi-Fi networks along the way for two public location databases, BeaconDB and (with an access
 token) OpenCelliD ([Survey](#survey)). Like the GPS, that runs only while the app is on screen.
+
+At its first start the app asks for one thing, the location. Whatever else it asks comes when
+it is needed, or after days of use: see
+[What the app asks, and when](#what-the-app-asks-and-when).
 
 The app edits tags, adds POIs as nodes, moves nodes that nothing else is attached to, and removes
 POIs that are gone. It never changes the shape of a way or a relation (see [Not done](#not-done)).
@@ -192,21 +198,24 @@ File by file:
 | File | Role |
 |---|---|
 | `core/osm/OsmElement.kt` | A node, way or relation with tags. `key` is `n123` / `w123` / `r123`, the id used everywhere locally. `isMember`: a way or relation refers to it; `canBeDeleted` and `canBeMoved`: a node that is not a member; `isNew`: added by the user, id 0 or below; `newNode(position)` |
-| `core/osm/Geo.kt` | `LatLon`, `BBox`, haversine distance, the box around a point (1° of latitude = 111 320 m), `samePosition` and `rounded` (7 decimals, as OSM stores positions) |
+| `core/osm/Geo.kt` | `LatLon`, `BBox` (with its middle, and the box grown around it by a share of its size), haversine distance, the box around a point (1° of latitude = 111 320 m), `samePosition` and `rounded` (7 decimals, as OSM stores positions); `nearness`, the order in which the database sorts POIs around a point, and `reaches`, whether a list cut off at some distance still holds a whole view |
 | `core/osm/OsmXmlParser.kt` | Streaming (SAX) parser for API responses; also finds out which objects are referred to by others |
 | `core/osm/OsmXmlWriter.kt` | Request bodies for changeset and object uploads |
 | `core/osm/PoiKind.kt` | [What counts as a POI](#what-counts-as-a-poi), closed/open toggle, marking as gone |
 | `core/osm/CheckDate.kt` | [Check dates](#check-dates) |
-| `core/osm/PoiLabel.kt` | Display name and type label derived from tags, with the table of tags that have a wording of their own |
+| `core/osm/PoiLabel.kt` | Display name and type label derived from tags, with the table of tags that have a wording of their own; what the map writes beside a marker |
+| `core/icons/PoiIcons.kt` | [POI icons](#poi-icons): reading the asset `map/poi_icons.json`, which icon a POI has (`nameFor`), an icon as outlines to draw (`PoiIcon`, `IconShape`, `PathStep`) |
 | `core/osm/TagDiff.kt` | Pending edits as tag differences; the `Poi` type (object + pending changes, what they were based on, pending removal, pending move) and its `position` |
 | `core/osm/EditMerge.kt` | Putting a pending edit onto another version of its object, and what counts as a conflict ([When somebody else changes the same POI](#when-somebody-else-changes-the-same-poi)) |
 | `core/osm/ObsoleteTags.kt` | [A completely different name](#a-completely-different-name): telling it from a corrected one (`NameChange`), and which tags are then, or after a [change of type](#changing-the-kind-of-place), suspected (`ObsoleteTags`) |
 | `core/types/PoiTypes.kt` | The kinds of place offered for a new POI: the list, the common choices, search, a tag typed by hand ([What kind of place](#what-kind-of-place)) |
 | `core/types/TypeChange.kt` | [Changing the kind of place](#changing-the-kind-of-place): exchanging the tags that say what an object is, and telling whether it has become another kind of place |
 | `core/osm/ChangesetComment.kt` | The proposed changeset comment |
+| `core/sheet/PoiSheet.kt` | At which of its three stops the sheet of the selected POI belongs, and what follows when the user moves it to another ([Main screen](#main-screen)) |
 | `core/osm/AutoDownload.kt` | When the data of a place is fetched without the user asking ([Download](#download)) |
 | `core/osm/UploadReminder.kt` | When uploading the pending edits is suggested ([Suggesting the upload](#suggesting-the-upload)) |
 | `core/hours/OpeningHours.kt` | [Opening hours](#opening-hours) model, parser, formatter |
+| `core/hours/HolidayDays.kt` | Which days of the year the "Working days" dialog offers, and when ([Days of the year](#days-of-the-year)) |
 | `core/hours/DayNames.kt` | Day names of a sign turned into `Mo`…`Su` ([From a photo](#from-a-photo)) |
 | `core/hours/SignHours.kt` | Opening hours as a sign or an AI model writes them (`11h-13h/14h-19h`) turned into `opening_hours` syntax ([From a photo](#from-a-photo)) |
 | `core/ai/SignName.kt` | A name the AI scanner read in capitals, written the way a map writes names ([A name read in capitals](#a-name-read-in-capitals)) |
@@ -220,13 +229,13 @@ File by file:
 | `core/survey/SurveyRules.kt` | [What is recorded](#what-is-recorded): which fix, cell and access point is good enough, and when the next scan is due (`ScanPacer`) |
 | `core/survey/Geosubmit.kt` | The request body for BeaconDB |
 | `core/survey/OpenCellIdCsv.kt` | The file for OpenCelliD; what the answers of both servers mean (`SendOutcome`, `BeaconDbAnswer`) |
-| `core/survey/SurveyHints.kt` | Counting days of use, and when [the suggestion](#a-suggestion-for-those-who-use-the-app-often) about Android's Wi-Fi scan limit is due |
+| `core/survey/SurveyHints.kt` | Counting days of use; when [the invitation](#the-invitation) to switch the recording on is due (`SurveyInvite`), and when [the suggestion](#a-suggestion-for-those-who-use-the-app-often) about Android's Wi-Fi scan limit is (`ThrottleHint`) |
 | `data/OsmServer.kt` | Server URLs (live / sandbox), app name, User-Agent, OAuth constants |
 | `data/OsmApi.kt` | Blocking OSM API client |
 | `data/AuthStore.kt` | OAuth 2 login, token storage |
 | `data/PoiStore.kt` | SQLite database |
 | `data/Uploader.kt` | The upload itself: one changeset, object by object, conflict handling, removals, new objects, moves. No Android import, so it is unit-tested against a fake server |
-| `data/Repository.kt` | Download, nearest POIs, save, add, remove, comparing an edit with the server, starting an upload, loading the brand index, country of a position |
+| `data/Repository.kt` | Download, the POIs of the part of the map in view (`inView`), save, add, remove, comparing an edit with the server, starting an upload, loading the brand index, country of a position |
 | `data/LocationSource.kt` | Device position: the best fix of all providers, and the satellite fixes on their own |
 | `data/GpsNeed.kt` | What still keeps the app from an exact position: the permission, its precise form, or the phone's switch |
 | `data/survey/SurveySettings.kt` | The settings of the survey (preferences file `survey`) |
@@ -234,16 +243,19 @@ File by file:
 | `data/survey/SurveyStore.kt` | [The queue](#the-queue) of scans and [the networks of the day](#the-networks-of-the-day), `survey.db` |
 | `data/survey/SurveyUploader.kt` | [Sending](#sending) the queue to BeaconDB and OpenCelliD. No Android import, so it is unit-tested against a fake server |
 | `data/survey/SurveyController.kt` | What the rest of the app talks to: recording while the app is on screen, the pause, storing a scan, deciding when to send, the status |
+| `data/ai/AiSettings.kt` | The three ways of reading a sign (`AiMethod`) and the settings of the AI scanner (preferences file `ai`) |
+| `data/ai/ClaudeClient.kt` | The request that sends a photo to Anthropic's Messages API, and the check of a key before it is stored (`checkKey`, see [AI settings dialog](#ai-settings-dialog)) |
+| `data/ai/PoiAiExtractor.kt` | Reads a photo with the method the user chose; hands the key check on |
 | `data/QrDecoder.kt` | Finds a QR code in a greyscale picture (ZXing with the app's settings). No Android import |
 | `data/LinkResolver.kt` | Follows the redirects of a link with `HEAD` requests. No Android import |
 | `StillThereApp.kt` | Application class; creates the objects above once (`AppContainer`) |
-| `MainActivity.kt` | The only activity: login redirect, the main screen with the editor as an overlay, permissions |
+| `MainActivity.kt` | The only activity: login redirect, the main screen, and over it what the editor opens across the whole screen (`EditorOverlays`: the type chooser and the QR scanner), permissions |
 | `ui/MainViewModel.kt` | State of the main screen, all user actions, the placing mode (`Placement`, `MapCamera`, `MapFocus`) |
-| `ui/MainScreen.kt` | Map, its centre lines, buttons, the quick menu of a POI, the status line; the pin and the panel of the placing mode |
-| `ui/MapPane.kt` | The MapLibre view: style, markers, gestures, what it reports about its camera (`MapCallbacks`) |
+| `ui/MainScreen.kt` | Map, buttons, the sheet of the selected POI – its preview and, pulled up, the editor –, the status line; the pin and the panel of the placing mode |
+| `ui/MapPane.kt` | The MapLibre view: style, markers and how they are drawn (`markerBitmap`), the names beside them, the pin of the selected POI, taps, what it reports about its camera (`MapCallbacks`) |
 | `ui/TypeChooser.kt` | "What is it?" for a POI that is being added or gets another kind of place |
 | `ui/EditorSession.kt` | State of one open POI editor: tags, the last change of type (`TypePick`), why tags are suspected (`ObsoleteReason`), position, where a QR scan stands (`ScanState`) |
-| `ui/EditorScreen.kt` | The POI editor, the delete and discard confirmations |
+| `ui/EditorScreen.kt` | The POI editor, the delete and discard confirmations; `EditorOverlays` |
 | `ui/CuisineEditor.kt` | The cuisine chips and the full cuisine list |
 | `ui/OpeningHoursEditor.kt` | The opening-hours rows and dialogs |
 | `ui/LinksEditor.kt` | The link rows, the "Scan QR code" button and the dialogs that follow a scan |
@@ -252,20 +264,52 @@ File by file:
 | `ui/Dialogs.kt` | Upload dialog, menu dialog, the login offer they share (`LoginOffer`), `formatDistance` |
 | `ui/ConflictDialog.kt` | The question which of two versions of a POI is right |
 | `ui/GpsGate.kt` | The dialog that covers everything until the GPS can be used ([The GPS gate](#the-gps-gate)) |
-| `ui/SurveyUi.kt` | The button in the corner of the map, the explanation shown once, the suggestion, and the "Cell towers and Wi-Fi" dialog ([Survey](#survey)) |
+| `ui/SurveyUi.kt` | The button in the corner of the map, the invitation, the suggestion, the line in the menu, and the "Cell towers and Wi-Fi" dialog ([Survey](#survey)) |
+| `ui/AiScanUi.kt` | The AI scanner: the [dialog](#ai-settings-dialog) that chooses the method and takes the Claude key, the camera, the review of what was read |
 | `core/update/AppUpdate.kt` (in `app/src/updateCheck/java/…`) | The rules of the update check: when GitHub is asked, which version is later, what its answer means ([Update check](#update-check)). No Android import |
 | `data/Updates.kt` (same folder) | Asks GitHub for the latest release and keeps the answer |
 | `ui/UpdateUi.kt` (same folder) | `UpdateHost`, which starts the check and shows the offer, and `UpdateMenuLine` |
 | `data/Updates.kt`, `ui/UpdateUi.kt` (in `app/src/noUpdateCheck/java/…`) | Empty stand-ins for the two above, compiled into a release that must not contain the check |
 | `tools/build_nsi.py` | Converts name-suggestion-index into the two brand files; run by the build |
+| `tools/build_map_style.py` | Makes the street map's style `map/bright.json` from OpenFreeMap's; run by hand ([Map](#map)) |
+| `tools/build_poi_icons.py` | Makes the icons of the markers, `map/poi_icons.json`, from a copy of CoMaps; run by hand ([POI icons](#poi-icons)) |
 | `app/build.gradle.kts` | Besides the usual: the tasks `fetchNsi`, `fetchBorders` and `generateNsi` that download and convert the brand data, the key of a release built outside Android Studio, and which of the two update-check folders a build is compiled from |
 | `.github/workflows/apk.yml` | Builds the signed APK on GitHub and publishes it as a release ([Releases on GitHub](#releases-on-github)) |
 
-The editor is drawn on top of the main screen rather than navigated to, so the map view stays
-alive underneath and comes back instantly. The same goes for the type chooser, and it is what
-lets the editor step aside for a moment while its POI gets a new position on the map.
+The editor is the upper stop of the sheet on the main screen rather than a screen that is
+navigated to, so the map view stays alive underneath and comes back instantly. The type chooser
+and the QR scanner are drawn over everything for the same reason. It is also what lets the
+editor step aside for a moment – the sheet goes out of sight – while its POI gets a new position
+on the map.
 
 ## Screens
+
+### What the app asks, and when
+
+Nobody is to be met by a row of questions. **At the first start there is one: Android's
+question about the location**, which the app cannot do without ([The GPS gate](#the-gps-gate)).
+Then the map shows. Everything else waits for its occasion:
+
+| What | When | Described under |
+|---|---|---|
+| The location: Android's question, and the dialog of the gate if the answer was not the precise location | First start, and whenever it is missing later | [The GPS gate](#the-gps-gate) |
+| The camera: Android's question | The first time the QR scanner or the AI scanner opens its camera | [The scanner](#the-scanner) |
+| Which AI reads signs | The first tap on an AI button | [AI settings dialog](#ai-settings-dialog) |
+| The OpenStreetMap login | Offered in the upload dialog and the menu, never by itself | [Logging in](#logging-in) |
+| Whether to record cell towers and Wi-Fi networks | On the third day of use, then every thirty days of use while nothing is recorded | [The invitation](#the-invitation) |
+| Lifting Android's limit on Wi-Fi scans | Only while Wi-Fi networks are recorded and the limit is on: three days of use after the recording was decided on, then every thirty | [A suggestion for those who use the app often](#a-suggestion-for-those-who-use-the-app-often) |
+| Uploading what waits (a line in the status line, not a dialog) | More than 50 POIs with pending edits, or one that has waited over two hours | [Suggesting the upload](#suggesting-the-upload) |
+| Which of two versions of a POI is right | Somebody else changed a POI the user has edited | [The question](#the-question) |
+| A newer version | Only in the APK from GitHub, at most once a day | [Update check](#update-check) |
+
+Two rules keep these apart. **What is on by default needs no question**: the AI button is
+shown from the start and asks only when it is first used; the recording is off from the start
+and is only ever offered. And **the two dialogs that come unasked after days of use** – the
+invitation and the suggestion – are never shown together, never one right after the other
+(`ThrottleHint.due` takes the day the recording was decided on), and never over something the
+user is doing: `SurveyHost(active, mayAsk)` shows neither while the menu, the upload dialog,
+the editor, the placing of a POI, the type chooser, the AI scanner or the question about a
+conflict is open. They come as soon as that is closed.
 
 ### Logging in
 
@@ -348,122 +392,203 @@ without having switched it on, this app does not.
 
 ### Main screen
 
-The map fills the screen. Everything else lies over it: the buttons in the corners and, at the
-lower edge, only what there is to say or to choose at the moment. From the bottom up:
+The map fills the screen. Everything else lies over it: the buttons in the corners, a **sheet**
+that comes up from the lower edge for the POI the user has selected, and above that only what
+there is to say at the moment. From the bottom up:
 
-1. the **status line**, over the whole width;
-2. the **quick menu** of the marker the user tapped, or of the POI nearest to the centre of the map, a card 8 dp from the edges;
-3. the attribution (left) and the "+" button (right);
-4. the **messages** (snackbar), above all of these, so that a message never covers the menu.
+1. the **sheet** of the selected POI, with a handle at its top;
+2. the **status line**, over the whole width;
+3. the attribution (left) and the "my location" button (right);
+4. the **messages** (snackbar), above all of these, so that a message never covers the sheet.
 
-They are stacked: what is not there takes no room, and "+" moves up when a menu opens. The size
-of the map stays the same, so nothing moves on the map when a menu or a line comes or goes. The
+2 to 4 are stacked: what is not there takes no room. They ride on the sheet: they move up with
+it as far as its preview reaches, and the editor comes up over them. The size of the map stays
+the same, so nothing moves on the map when the sheet or a line comes or goes. The
 [placing mode](#choosing-a-position) is the exception: its panel is below the map, not over it.
 
-There is no list of the POIs. Until 2026-12-15 there was one below the map
-(see the [change log](#change-log)). "The list" in this document means the POIs that have a
-marker, in their order.
+This is how Google Maps shows a place, and what Material 3 calls a *standard bottom sheet*: a
+preview at the lower edge with a drag handle, pulled up for the details, the map still usable
+behind it. Until 2026-12-26 the screen worked in another way – numbered markers for the twelve
+POIs nearest to the centre of the map, two dotted lines pointing at that centre, a card (the
+"quick menu") for the POI nearest to it, an editor that covered the screen – see the
+[change log](#change-log).
 
-**Which POIs are shown.** At most 12, the nearest first, around the *list centre*:
+There is no list of the POIs. "The list" in this document means the POIs that have a marker.
 
-| Situation | List centre | Radius |
-|---|---|---|
-| Following the device ("tracking") | Device position | 100 m |
-| The user has dragged or zoomed the map | Centre of the map | 100 m if that is within 150 m of the device, otherwise 250 m |
-| No position fix yet | Centre of the map (where the app was last used) | 250 m |
+**Which POIs are shown.** All that lie on the part of the map that is in view, up to 400:
 
-While tracking, the list is rebuilt only when the device has moved more than 5 m since the last
-rebuild, so the numbers do not jump under the finger. The last list centre and zoom are remembered
-between runs. The initial zoom is 17. They are also where the map starts again when the screen
-is rebuilt because the phone was turned, so read them at that moment, not once at the start.
+- The map tells which area it shows (`MapCallbacks.onCameraChanged` and `onCameraIdle`). The
+  POIs are read for that area with half its width and half its height added on every side
+  (`LIST_MARGIN`), so a map that is dragged a little has its markers already.
+- As long as the map stays within the area that was read, nothing is read again (`listed` in
+  `MainViewModel`). When it leaves it, the POIs are read 200 ms later (`LIST_DELAY_MS`), one
+  reading at a time, so a map on the move does not ask the database for every frame.
+- **At most 400** (`MAX_MARKERS`), the nearest to the middle of the view first
+  (`PoiStore.nearestIn`, sorted and cut off by the database; `Repository.inView`). That is
+  enough for all of a dense street at the zoom one surveys at. Further out the markers thin
+  out towards the edges, and when the ones that are left do not reach the corners of the view
+  (`Geo.reaches`) the status line says "Zoom in to see all the POIs." At the BHV in Paris,
+  as dense a place as there is, that line was not there at the default zoom and was there two
+  zoom levels further out. A list that was cut off is not remembered as the area that was
+  read.
+- Before the map has told what it shows: 300 m around the list centre (`FIRST_RADIUS_M`).
+
+The **list centre** is the device position while tracking, and the middle of the map once the
+user has dragged or zoomed it. The download, the update button and the status line go by it
+([Download](#download)). While tracking it follows the device only when that has moved more
+than 5 m, so that not every metre walked sets all of it going. The last list centre and zoom
+are remembered between runs. The initial zoom is 17. They are also where the map starts again
+when the screen is rebuilt because the phone was turned, so read them at that moment, not once
+at the start.
 
 **Tracking** is on at start. Any map gesture by the user turns it off; the "my location" button
 turns it back on and recentres. The button's icon shows which state it is in. This is how Every
-Door behaves.
+Door behaves. Selecting a POI does not turn it off.
 
-**The centre of the map** is marked, because the POIs nearest to it are the ones shown: two dotted
-lines, one horizontal and one vertical, run across the whole map and point at its centre. They
-are drawn over the map view, so they stand still while the map is dragged under them.
+**Coming back to the app turns tracking on again.** When the app has been off the screen –
+another app or the home screen was up, or the phone was locked – and shows again, the map goes
+to the device and follows it, exactly as after a tap on "my location"
+(`MainViewModel.onBackOnScreen`). Whoever takes the phone out again wants to see where they
+are now, not the place the map was dragged to before it went into the pocket.
 
-- Dashes 4 dp long with 4 dp between them, 1.25 dp wide, dark (`#212121`, 85 % opaque) on a
-  white rim 0.75 dp wide (70 % opaque), so that they show on the street map and on aerial
-  imagery alike.
-- The lines **stop 14 dp short of the centre** (`CentreClear`), leaving a clear circle just
-  larger than a marker. What sits at the centre is what the user is looking at – POI number 1,
-  or the blue dot of the device while tracking – and a line through its number would spoil it.
-  Each of the four arms is drawn outwards from that circle, so all begin with a whole dash.
-- They lie under everything else that is on the map (attribution, buttons) and take no touches.
-- They are not shown while the list has no centre yet (no position fix and no remembered
-  place), nor in the placing mode, where the pin marks the same point.
+- The map goes to the last position known at once, and follows the first new fix when that
+  comes ([Location](#location)): after a walk with the phone locked that is a second move.
+- The zoom stays, unless the map is further out than street level, as with the button. The
+  selected POI stays selected, and an open editor stays open with what was typed; the map
+  moves underneath it.
+- **Not while a position is being chosen** ([Choosing a position](#choosing-a-position), the
+  type chooser that follows it included): the pin stays where it was put.
+- **Not when the phone is turned.** The screen is rebuilt then, but the app has not been away.
+  On Android the activity notes that it left the screen in `onStop`, unless
+  `isChangingConfigurations` says it is only being rebuilt (`onLeftScreen`), and asks the view
+  model in `onStart`. Nothing is noted at the first start, where tracking is on anyway.
+- However short the time away was. A dialog of the system over the app (a permission
+  question, the notification shade) does not take it off the screen and changes nothing.
 
-While tracking, the lines meet at the blue dot, because the camera keeps the device centred;
-the list centre is then the device position.
+**Markers.** For every POI the icon of its kind – a fork and knife for a restaurant, a T-shirt
+for a clothes shop – with its name beside it. The ring around the icon says what there is to
+do: white = needs checking, light green = checked, grey = closed, yellow when nobody has edited
+the POI for years. The selected POI has a red pin in place of its marker. Details in
+[Map](#map) and [POI icons](#poi-icons).
 
-**Markers.** Numbered circles, 1 being the nearest: white = needs checking, light green =
-checked, grey = closed, with a yellow ring when nobody has edited the POI for years. Details in
-[Map](#map).
+**Selecting a POI.** A tap on a marker or on its name selects that POI: a red pin stands on
+it, its name turns red, and the sheet comes up with its preview. A tap on another one selects
+that one instead.
 
-**The quick menu.** Tapping a marker opens it; tapping another marker moves it there. Putting a
-Moving the map opens it for the POI nearest to its centre (below). It says which POI it is, offers "Still here", and is itself the way to the editor:
+- The selection **ends** with a tap on the map beside all markers, with the system's back
+  button, and when the preview is pushed down off the screen. It also ends when a POI is being
+  added, when the POI is removed, and when a download leaves nothing of it that the app shows.
+- It **stays** through everything else: dragging and zooming the map, "my location", the map
+  following the device, aerial imagery, turning the phone – also when the POI is no longer in
+  view. Its pin is drawn wherever it is (`Repository.shownPoi` reads the POI when the list no
+  longer has it).
+- A POI tapped where the preview is about to cover it is moved clear of it by the map
+  ("Revealing the selected POI" under [Map](#map)).
+- Nothing is selected by itself: not the nearest POI, and not after moving the map.
+- Not in the placing mode, where the markers take no taps.
+
+**The sheet** has three stops (`core/sheet/PoiSheet.kt`, `PoiSheet.wanted`):
+
+| Stop | When | What it shows |
+|---|---|---|
+| Out of sight | No POI is selected; always in the placing mode | Nothing: it waits below the lower edge |
+| Preview | A POI is selected | The handle and the preview (below), and exactly as much of itself as these are high |
+| Details | The editor is open | The [editor](#poi-editor), up to the top of the screen |
+
+It is as wide as the screen up to 640 dp and centred beyond that (Material's
+`BottomSheetDefaults.SheetMaxWidth`): on a phone held sideways and on a tablet the map and its
+buttons show beside it.
+
+The sheet and the app follow each other:
+
+- **The sheet goes where the app is.** Whenever a POI is selected, the selection ends, or the
+  editor opens or closes – by a button, by back, by saving – the sheet slides to the stop in
+  the table. Not before the preview has been measured: it would rise by a guess and then jump.
+  And not while [the question](#the-question) about a conflict is open or the POI of the
+  editor is still being read: where it belongs is not known then.
+- **The app goes where the user puts the sheet.** When the finger lets go, the stop the sheet
+  is heading for is what the user asked for (`PoiSheet.arriving`):
+
+  | Let go towards | From | What happens |
+  |---|---|---|
+  | Details | The preview | The editor opens |
+  | Preview | The editor, nothing changed in it | The editor closes |
+  | Out of sight | The preview | The selection ends |
+  | Out of sight | The editor, nothing changed in it | The editor closes, and the sheet stops at the preview: one push does not throw away both |
+  | Preview or out of sight | The editor with changes that are not saved | The sheet springs back, and "Discard changes?" is asked (for a POI that is being added, "Discard this new POI?") |
+
+  How far or how fast a drag has to go is the library's business (56 dp, or a fling).
+- **The editor opens under the finger**, not when it lets go: once a finger has lifted the
+  sheet 24 dp above its preview stop (`SheetOpenLift`), the editor is opened, so that what
+  comes up is the editor and not a preview with nothing below it. Preview and editor
+  cross-fade in 150 ms (`SHEET_FADE_MS`). Each stays on the sheet while it slides away from
+  it, so they outlive the selection and the editor they belong to (`previewed`, `edited` in
+  `MainScreen`).
+- **The handle** is a bar of 32 × 4 dp (`onSurfaceVariant` at 40 %) in the middle of the
+  sheet's top, in a touch area of 96 × 24 dp. A drag may start anywhere on the sheet. **A tap
+  on the handle** does what a drag would: from the preview to the editor, from the editor back
+  to the preview, with the question first when there are changes. It is there for whoever
+  cannot drag; screen readers announce it as "Show the details" / "Close the details". (The
+  library's own handle would send an expanded sheet out of sight on a tap.)
+- **Back** from the preview ends the selection; from the editor it closes the editor, which
+  asks first when there are changes, and the preview is there again.
+- **Scrolling in the editor.** The form scrolls inside the sheet. Pulled further down at its
+  top it takes the sheet along, to the preview, as long as nothing was changed. With changes
+  that are not saved the form keeps what is left of the scroll to itself (`keepScroll` in
+  `EditorScreen`): otherwise every scroll back to the top would end in the question. The
+  handle still moves the sheet then, and asks.
+- **The keyboard** pushes the editor's bottom button up, as before; the sheet stays where it
+  is.
+- On a wide screen the map beside the open editor still takes taps. A tap on another POI or
+  beside all of them, "+", a long press and the upload button close the editor first, and ask
+  instead when there are changes in it (`MainViewModel.closeEditorOrAsk`).
+
+Three things about Material's sheet that the code works around, and that a port has to check
+in its own toolkit:
+
+- `confirmValueChange` – the hook that may refuse a stop – is called not only when the sheet
+  is let go. The scaffold also calls it while it describes the handle to screen readers, to
+  find out which actions to offer. A hook that opens the editor or ends the selection would do
+  so whenever that description is built. So the hook only answers (`allowed` of
+  `PoiSheet.arriving`), and what follows from a move is done where the release of the finger
+  is seen (`follow` in `MainScreen`).
+- The hook is also asked by the sheet's own `expand()`, `partialExpand()` and `hide()`. That is
+  why `arriving` allows the stop the app wants in any case.
+- A sheet that is out of sight is placed below the scaffold, not removed. Its rounded top
+  showed in the strip of the system's navigation bar, so the screen is cut off at its edges
+  (`clipToBounds`).
+
+**The preview** says which POI it is, offers "Still here", and leads to the editor:
 
 | | |
 |---|---|
-| First line | Number and name (20 sp, semi-bold, line height 25 sp, up to two lines, then cut with "…"; struck through if the POI is closed). It is the line one reads while walking, hence larger than the rest (16 sp). A POI without a name shows its type here instead. The number is the one on the marker. The type ("Restaurant", 16 sp, right-aligned, at most 150 dp wide and two lines) stands at the right end of this line, on the baseline of the name; it is left out when the name already is the type. After it, a small pencil if the POI has changes that are not uploaded yet. Type and pencil are red if its last upload failed. No distance is shown. **A long press on the name copies it** to the clipboard: the name alone, without the number. Android confirms the copy itself (Android 13 and later; the app needs 15), so the app shows no message. A POI without a name copies nothing: its line shows the type. A short tap on the name opens the editor like the rest of the card, and the whole card ripples. Screen readers announce the long press as "Copy name" |
+| First line | The name (20 sp, semi-bold, line height 25 sp, up to two lines, then cut with "…"; struck through if the POI is closed). It is the line one reads while walking, hence larger than the rest (16 sp). A POI without a name shows its type here instead. The type ("Restaurant", 16 sp, right-aligned, at most 150 dp wide and two lines) stands at the right end of this line, on the baseline of the name; it is left out when the name already is the type. After it, a small pencil if the POI has changes that are not uploaded yet. Type and pencil are red if its last upload failed. No distance is shown. **A long press on the name copies it** to the clipboard. Android confirms the copy itself (Android 13 and later; the app needs 15), so the app shows no message. A POI without a name copies nothing: its line shows the type. Screen readers announce the long press as "Copy name" |
 | Second line | The opening hours with `:00` removed to save space ("Mo-Sa 10-19:30"), or "no opening hours" in red, or "closed" for a closed POI |
-| **"Still here"** | Sets the [check date](#check-dates) to today. The button then says "Checked" with a green mark, and another tap takes the check back. For a closed POI it says "Still closed": what is confirmed is the state on the map. Green and disabled when there is nothing to add: the POI was checked lately, or the user added it |
-| The card itself | **A tap anywhere on it** outside its buttons, or **swiping it up**, opens the [editor](#poi-editor). The menu is still there when the editor closes. A small handle at its top centre (32 × 4 dp, rounded, `onSurfaceVariant` at 40 %) hints at the swipe. Screen readers announce the tap as "Edit details" |
+| Only for a [long untouched POI](#long-untouched-pois) | "Not edited for 7 years" on pale yellow (`#FFF3C4`, text `#4A3B00`, corners 6 dp): in words what the yellow ring of its marker said, which the pin does not show |
+| Only with an [open conflict](#when-somebody-else-changes-the-same-poi) | "Someone else changed this too. Tap to choose." in red; a tap opens [the question](#the-question). Opening the editor asks it first, too, and then opens the editor |
+| **"Still here"** | Sets the [check date](#check-dates) to today. The button then says "Checked" with a green mark, and another tap takes the check back. For a closed POI it says "Still closed": what is confirmed is the state on the map. Green and disabled when there is nothing to add: the POI was checked lately, or the user added it. The preview stays after it, so that the result can be seen and taken back; the disc in the pin turns green |
+| **"Edit"** | With a pencil: opens the [editor](#poi-editor), as pulling the sheet up, a tap on the handle and a tap anywhere else on the preview do. It is there for whoever does not find the handle. Screen readers announce the tap on the preview as "Edit details" |
+| **"AI"** | Only when turned on in the [menu](#menu-dialog): the AI sign and menu scanner |
 
-- **Swiping up**: the card follows the finger upwards, by at most 40 dp (`SwipeUpDistance`), and
-  springs back when the finger lifts; the editor opens if the finger went up at least those 40 dp.
-  A shorter drag, or one downwards, does nothing, and neither moves the map underneath. A swipe
-  may start on a button: once the finger has moved beyond the touch slop it is a swipe, and the
-  button is not pressed. A movement within the touch slop is a tap.
-- **The buttons** – "Still here" and, when turned on, the AI button – are at least 48 dp high, 8 dp
-  apart; "Still here" takes the width the AI button leaves. They stand below the text. From 600 dp
-  of width inside the menu on (a phone held sideways) they stand to the right of the text, 280 dp
-  wide together, because height is short then and "+" above the menu would slide over "my
-  location".
-- It **opens by itself for the POI nearest to the centre of the map**: the user drags or zooms the
-  map, lets it come to rest, and the menu shows the POI closest to the cross among those with a
-  marker on the visible part of the map (`MapCallbacks.onUserMoved` passes that area). Usually
-  that is marker 1. It need not lie under the cross, at any zoom. With no marker in view –
-  zoomed in on an empty block, or all twelve POIs off screen – nothing opens.
-  - It opens **250 ms after the map has come to rest** (`CROSS_DELAY_MS`), on purpose: the pause
-    shows that the menu is the answer to moving the map, and keeps it from flashing up between
-    two swipes. A new gesture, a tap or "my location" in that time calls it off.
-  - **Only after a gesture of the user**, never when the map follows the device or goes to "my
-    location": while walking, the menu would otherwise open and change all the time.
-  - Not in the placing mode.
-  - Closed with a tap beside the markers, it stays closed until the user moves the map again. A
-    mouse wheel does not open it, because it reports no end of the movement.
-- It **stays open after "Still here"**, so that the result can be seen and taken back.
-- It **closes with anything the user does to the map** except a tap on a marker: a drag, a pinch,
-  a double tap, a mouse wheel, a tap beside all markers, "my location". It is gone as soon as the
-  gesture starts, not when the map has come to rest. Moves the user did not make – the map
-  following the device while walking – leave it open, and so does switching to aerial imagery.
-- It also closes with the system's back button, when a POI is being added, when the POI is
-  removed, and when the POI gets out of reach – farther from the list centre than the radius in
-  the table above.
-- Within that radius the POI **keeps its marker while its menu is open**, even when twelve
-  others are nearer by now; it then comes last, as number 13 (`keep` in `Repository.nearest`).
-  In a dense street a few steps are enough for that, and the menu must not vanish from under the
-  finger.
-- Its buttons, the tap and the swipe are **disabled while an upload runs**: a change made in that
-  moment could be lost. A download does not disable them, whatever it brings is put under the change
+- The buttons are at least 48 dp high, 8 dp apart; "Still here" takes the width the others
+  leave. They stand below the text. From 600 dp of width inside the preview on they stand to
+  the right of the text, 340 dp wide together (`WideMenu`, `WideMenuButtons`), because height
+  is short on a phone held sideways.
+- The preview has no card and no border of its own: the sheet is its ground (`surface`, a
+  shadow of 8 dp, Material's rounded top corners).
+- Its buttons and the tap are **disabled while an upload runs**, and the editor does not open
+  then: a change made in that moment could be lost. A download does not disable them, whatever
+  it brings is put under the change
   ([When somebody else changes the same POI](#when-somebody-else-changes-the-same-poi)).
-- When the POI has an **open conflict**, a line in red under the opening hours says "Someone else
-  changed this too. Tap to choose."; a tap opens [the question](#the-question). Opening the editor
-  (tap on the card elsewhere, or swipe) asks it first, too, and then opens the editor.
-- It has a **yellow border** (3 dp, `#FFD600`, following its rounded corners) when nobody has
-  edited the POI for five years or more, like the ring of its marker: see
-  [Long untouched POIs](#long-untouched-pois). For screen readers the menu carries the sentence
-  the editor shows ("Not edited for 7 years") as its state description.
 
-**Buttons** on the map, top right: menu, upload or update (see below), switch between street map and aerial imagery, my location. Top left, smaller: the
-switch that pauses the recording, unless nothing is to be recorded ([The button on the map](#the-button-on-the-map)). Bottom right, in the
-primary colour: **"+"**, which starts adding a POI. A long press on the map does the same at the
-pressed spot. See [Adding and moving a POI](#adding-and-moving-a-poi), also for what the screen
-looks like while a position is being chosen.
+**Buttons** on the map, top right, from the top: menu, upload or update (see below), switch between street map and aerial imagery, and, in the
+primary colour, **"+"**, which starts adding a POI. A long press on the map does the same at the
+pressed spot. Top left, smaller: the
+switch that pauses the recording, unless nothing is to be recorded ([The button on the map](#the-button-on-the-map)). Bottom right, alone
+and riding on the sheet: **my location**. (Until 2026-12-26 the two had each other's place:
+"my location" was the last of the column and "+" stood at the bottom right.) See
+[Adding and moving a POI](#adding-and-moving-a-poi), also for what the screen looks like while
+a position is being chosen.
 
 The second button from the top has two faces, depending on whether there is anything to send:
 
@@ -485,7 +610,8 @@ says "Move the map to the area to update first".
 | The surroundings are not downloaded | "No data for this area. Tap to download." | Red |
 | Changes have been waiting for their upload ([Suggesting the upload](#suggesting-the-upload)) | "51 changes are waiting on this phone. Tap to upload them to OpenStreetMap." / "1 change is waiting on this phone. Tap to upload it to OpenStreetMap." | Yellow |
 | They were downloaded, but not lately | "This area was downloaded more than 3 days ago. Tap to refresh." | Yellow |
-| They are downloaded and there is nothing within the radius | "No POIs within N m." | Neutral |
+| They are downloaded and no POI is on the part of the map that was read | "No POIs on this part of the map." | Neutral |
+| More POIs are in view than have a marker (above) | "Zoom in to see all the POIs." | Neutral |
 
 The red line and the one about old data are seldom seen, because the app fetches missing data,
 and renews old data, by itself. They are left for the cases in which it does not: the map is zoomed far out, the last download failed here, or the
@@ -502,7 +628,11 @@ newer message replaces one still showing.
 
 ### POI editor
 
-Opened from the quick menu of a marker, and for a POI that is being added. Top bar: back arrow, the
+The upper stop of the sheet on the [main screen](#main-screen): opened from the preview of the
+selected POI – by pulling the sheet up, by a tap on its handle, on "Edit" or anywhere else on the
+preview – and for a POI that is being added. It lies on the sheet's ground (`surface`), under the
+handle. Top bar: an arrow that points down ("Close the details"), which closes the editor and
+leaves the preview, the
 POI's type ("Fast food") and, on the
 right, an icon that starts a QR scan (see [Links and QR codes](#links-and-qr-codes)), with the AI
 sparkle icon before it (see [AI icon in the editor](#ai-icon-in-the-editor)). Then:
@@ -553,8 +683,10 @@ nothing was changed (**"Still closed ✓"** for a closed POI), **"Save"** otherw
 position counts as a change. Either way it
 stores the tags and the position as a pending edit and stamps the check date.
 
-Leaving with unsaved changes (back arrow or system back) asks "Discard changes?" – "Keep
-editing" / "Discard". Leaving without changes just closes.
+Leaving with unsaved changes – the arrow, system back, pushing the sheet down by its handle, a
+tap on its handle, or on a wide screen a tap on the map beside it – asks "Discard changes?" –
+"Keep editing" / "Discard". Leaving without changes just closes. Either way the POI stays
+selected and its preview is there again, except for a new POI that was not added.
 
 **For a POI the user added** the same editor leaves out what makes no sense for it; the list is
 in [Adding](#adding).
@@ -566,11 +698,11 @@ Values typed by the user are trimmed, empty ones are dropped, and keys and value
 
 In the top bar, before the QR icon, for every POI (stored or being added) when "Show the AI button
 on a POI" is on. The icon (sparkle, "Read a sign with AI" for screen readers) runs the same AI sign
-& menu scanner as the AI button of the quick menu – setup dialog on first use, camera, "Extracting
+& menu scanner as the AI button of the preview – setup dialog on first use, camera, "Extracting
 details", review – but for the form of the editor. The review differs in two points: its button is
 **"Fill in"** instead of "Save to POI", and it has no "Open in editor" (the editor is open already).
 "Fill in" writes the values that are ticked into the form (`EditorSession.applyExtracted`, which
-uses `PoiTagApplier` like the quick-menu scan: the name, the website or social link, `phone` –
+uses `PoiTagApplier` like the scan from the preview: the name, the website or social link, `phone` –
 `contact:phone` if only that one is there – and `opening_hours`) on top of any edits already made
 there, and stores nothing: the user still checks the form and taps the bottom button. "Cancel", or
 an error, leaves the form as it was. In the code, a scan whose `AiScanUiState.poiKey` is `null` is
@@ -578,6 +710,11 @@ one for the editor (`MainViewModel.startAiScanInEditor`).
 
 In both places a name that the sign prints in capitals reaches the review in ordinary
 capitalisation: see [A name read in capitals](#a-name-read-in-capitals).
+
+**The keyboard in the review**, in both places: a tap on one of the four checkboxes takes the
+keyboard away, whether it ticks or unticks – the field that was being typed in loses the focus
+(`ExtractedFieldRow` in `ui/AiScanUi.kt`), so the dialog has the whole screen again and its
+buttons are in view. A tap on a field, the one just left or another, brings the keyboard back.
 
 ### Upload dialog
 
@@ -625,7 +762,7 @@ a POI stays green" (three chips, "60 days", "6 months" and "12 months", of which
 selected; a tap takes effect at once on everything that shows whether a POI is checked, see
 [Check dates](#check-dates); the note above them says that schools, hospitals, churches and the
 like always stay green for 12 months), "Remove downloaded data" (pending changes are kept),
-"Cell towers and Wi-Fi…" (which opens the dialog described under [Settings](#settings)), "AI sign & menu
+"Cell towers and Wi-Fi…" (under a line that says whether anything is recorded; it opens the dialog described under [Settings](#settings)), "AI sign & menu
 scanner" (the chosen method, a switch "Show the AI button on a POI", and "AI settings…"), the version (in the APK from GitHub with a line above it while a newer
 release is known, see [Update check](#update-check)), and
 the credits required by the data and software licences (OpenStreetMap, OpenFreeMap and
@@ -639,6 +776,70 @@ settings writes the switch's value, so an install where the user saved an AI met
 default was still `false` keeps the button hidden until the switch is turned on. The same switch shows
 the [AI icon in the editor](#ai-icon-in-the-editor).
 
+### AI settings dialog
+
+The AI button is there from the start, and nothing about it is asked until it is used: the
+first tap on it (on a POI, or the icon in the editor) opens this dialog as **"Choose AI scanner
+method"** – "Pick how to extract name, website, phone, and opening hours from a sign or menu
+photo. You can change this anytime in Settings." – with the button "Continue", which goes on
+to the camera. Later it is reached from the menu ("AI settings…") as "AI sign & menu scanner",
+with "Save". `AiPrefs.isConfigured` says whether it still has to come first: a method is
+chosen, and for Claude a key is stored.
+
+Three methods, one of which is selected (`AiMethod`; the first to begin with):
+
+| Method | Text under it |
+|---|---|
+| "1. On-device AI (Gemini Nano)" | "Analyzes the photo directly on your Pixel using Gemini Nano. Works offline." |
+| "2. OCR + AI parsing" | "Reads small text with ML Kit OCR first, then structures it on-device." |
+| "3. Claude (Anthropic API)" | "Sends the photo to (the model). Highest accuracy on complex signs and menus; requires internet and an API key of your own." |
+
+**With Claude selected**, four more things show, in this order:
+
+1. The note "The key comes from the Claude Console, an account of its own that is billed per
+   photo. A subscription in the Claude app does not cover it." It is there because the two are
+   easily taken for one: somebody who pays for the Claude app expects to be done.
+2. **"Get a key"** opens the page of the Claude Console where keys are made
+   (`ClaudeClient.KEYS_PAGE`, `https://platform.claude.com/keys/api-keys`) in a tab of the
+   browser that lies over the app (a Custom Tab; an ordinary browser window if the browser has
+   no such tabs, and nothing at all on a phone without a browser). Someone who is not signed in gets the Console's sign-in first. Back leads to the
+   dialog, which is as it was left.
+3. **"Paste"** puts what was copied into the field, without the keyboard and without a long
+   press. Nothing happens when nothing is copied.
+4. The field **"Anthropic API key"** (one line, shown as dots, "Show" / "Hide" at its end;
+   below it "Uses (the model). Stored only on this device.").
+
+**The key is checked before it is stored.** "Continue" / "Save" reads "Checking the key…" and
+cannot be tapped while `ClaudeClient.checkKey` asks Anthropic for one entry of the list of
+models (`GET /v1/models?limit=1` with the headers `x-api-key` and `anthropic-version`). That
+request needs a valid key and costs nothing. Its answer is one of three (`KeyCheck`):
+
+| Answer | Meaning | What the dialog does |
+|---|---|---|
+| 2xx | `ACCEPTED` | Stores method and key, closes |
+| 401 or 403 | `REFUSED` | Stays open and stores nothing; the field turns red with "Claude does not accept this key. Check that all of it was copied." until the field holds something else |
+| Anything else, or no connection | `UNKNOWN` | Stores and closes: the key is taken as it is, and the first photo will tell |
+
+Text that cannot be a key – it is empty, or holds a space, a line break or a letter outside
+ASCII, as when a sentence was pasted by mistake – is `REFUSED` without being sent anywhere: it
+could not travel in a header. A check that is still running when the dialog is closed stores
+nothing.
+
+"Accepted" says that the key exists, not that its account has credit; a key without credit is
+found out by the first photo, whose error is shown as Anthropic words it.
+
+**Why there is no "Sign in with Claude".** It was asked for and looked into on 2026-12-26.
+The Claude app has no way of handing a key, or its login, to another app, and Anthropic does
+not allow other developers to offer the Claude.ai login or to send requests on a Claude
+subscription. What Anthropic does offer for this is *linked billing* (a beta): the user
+approves the app on a page of Anthropic's and is billed through their own Claude Console
+organization, with no key to copy. It needs things this app does not have: a server of the
+developer's that holds the app's credentials and takes the redirect on an `https` address of a
+domain proved to Anthropic, and a developer organization that has accepted the beta's terms.
+The approving user also needs a Console organization with credit, which a subscriber of the
+Claude app does not have by that alone. See [Not done](#not-done) and
+[Porting to iOS](#porting-to-ios).
+
 ## App icon
 
 The launcher icon is a shop front that is still there: a striped awning over a white front,
@@ -646,11 +847,18 @@ with a check mark where the door would be. The shop stands for what the app look
 check mark for its main gesture. A map pin was left out on purpose: it says "map", not "shop",
 and plenty of map apps already use one.
 
+The name under the icon is **Still There** (`app_name` in `res/values/strings.xml`, the label
+of the application and of its one activity). Keep it that short: a launcher shows one line of
+about 12 characters, and the earlier "Still There – POI survey" was cut to "Still There – …".
+The long form stays where there is room for it, in the title of `PRIVACY.md` and as the Gradle
+project name (`rootProject.name`). The name sent to servers is a third thing, `StillThere`
+without a space (`AppInfo.NAME`), and does not change with the label.
+
 | Part | Colour |
 |---|---|
 | Background | A gradient from `#00897B` at the top left to `#00594F` at the bottom right |
 | The front of the shop; stripes 1, 3 and 5 of the awning | White |
-| Stripes 2 and 4 | `#B2FF59`, the fill of a checked marker on the map (see [Map](#map)) |
+| Stripes 2 and 4 | `#B2FF59`, the ring of a checked marker on the map (see [Map](#map)) |
 | Check mark | `#00695C` |
 | The shade of the awning on the front | `#003D36` at 30 % opacity |
 
@@ -886,10 +1094,13 @@ than dragging a marker, because the finger never covers the spot.
   108 dp for buttons and margins, 232 dp at the normal font size, but at most 45 % of the screen
   (`PlacingTextHeight`, `PlacingFrameHeight`, `MAX_PLACING_SHARE`) – because the pin would move
   if the map changed its size whenever a remark comes or goes. It scrolls should the text not
-  fit. A spinner takes its place while a download runs. The quick menu is hidden.
-- **The centre lines** of the map are hidden: the pin marks the centre.
-- **Buttons on the map:** menu, upload and "+" are hidden; the layer switch stays. "My location"
-  does not turn tracking back on here. It moves the map to the device once – "it is where I am
+  fit. A spinner takes its place while a download runs.
+- **The sheet** is out of sight, and no POI has the red pin: the pin of the placing mode is
+  the only one. A selection is kept for afterwards when a POI is moved, and ended when one is
+  added.
+- **Buttons on the map:** menu, upload and "+" are hidden; the layer switch stays, alone in
+  the upper right corner, and so does "my location" in the lower right one, above the panel.
+  "My location" does not turn tracking back on here. It moves the map to the device once – "it is where I am
   standing" – so that the map does not slide away under the pin afterwards.
 - **Markers** of the listed POIs stay on the map but do not react to taps, and a long press does
   nothing.
@@ -940,7 +1151,7 @@ the map (the pin starts where the finger was). Not possible while a download or 
 | Bottom button | "Add POI" before it is stored for the first time, afterwards always "Save" |
 | Leaving before "Add POI" | Always asks: "Discard this new POI?" – "It has not been added yet." – "Keep editing" / "Discard" |
 
-Once stored, the new POI is listed, numbered and drawn like any other, with the pencil of an
+Once stored, the new POI is listed and drawn like any other, with the pencil of an
 unsent edit. Its check mark is green and cannot be taken back. It can be opened and edited again,
 and moved. It can be thrown away in two places: "Discard this POI…" in its editor – after the
 question "Discard Test Bakery?" / "It has not been uploaded, so nothing changes on OpenStreetMap.
@@ -1172,9 +1383,9 @@ position. A position equal to the server's to 7 decimals – both differences be
 degrees, `Geo.samePosition` – is no move.
 
 A pending move is part of the POI's pending edit ([Pending edits](#pending-edits)). Everything
-the app shows uses the position the user chose (`Poi.position`): the marker, the distance in
-its menu, which POIs are nearest, the country and the brand index for the editor. "Still here"
-in the menu leaves a pending move alone. Removing the POI replaces it, and the removal's Undo
+the app shows uses the position the user chose (`Poi.position`): the marker and the pin, which
+POIs are on the part of the map in view, the country and the brand index for the editor. "Still
+here" in the preview leaves a pending move alone. Removing the POI replaces it, and the removal's Undo
 brings it back.
 
 What the upload and a later download do with a move is in [Upload](#upload) and
@@ -1203,7 +1414,7 @@ The user chooses how long a check counts (`core/osm/CheckDate.kt`):
 
 Three ways to set it:
 
-1. **"Still here"** in the [quick menu](#main-screen) of a marker sets `check_date` to today. A second tap takes that back (the
+1. **"Still here"** in the [preview](#main-screen) of the selected POI sets `check_date` to today. A second tap takes that back (the
    downloaded value returns). On a POI whose downloaded date is still fresh the mark is shown
    green and disabled: there is nothing to add. The same goes for a POI the user added, which
    got today's date when it was stored.
@@ -1218,8 +1429,8 @@ longer there.
 
 ### Long untouched POIs
 
-An object nobody has touched for years is pointed out with a yellow border: a hint that
-something about it is probably wrong – closed, renamed, replaced (`CheckDate.untouchedYears`, shown on [the marker](#map), on [its menu](#main-screen) and
+An object nobody has touched for years is pointed out in yellow: a hint that
+something about it is probably wrong – closed, renamed, replaced (`CheckDate.untouchedYears`, shown on [the marker](#map), in [the preview](#main-screen) and
 at the top of [the editor](#poi-editor)).
 
 A POI is pointed out when both are true:
@@ -1230,8 +1441,9 @@ A POI is pointed out when both are true:
    For a way it is the way's own timestamp; moving its nodes does not change it.
 2. **It still needs checking**, by the rule above and with the user's pending changes applied.
    An object edited that long ago cannot carry a younger `check_date`, so this second condition
-   is about the user: "Still here" or saving in the editor takes both borders away at once,
-   before anything is uploaded, and taking the check back brings them back.
+   is about the user: "Still here" or saving in the editor takes the ring of the marker and
+   the yellow line of the preview away at once, before anything is uploaded, and taking the check
+   back brings them back.
 
 The number of years shown is the number of days divided by 365, rounded (5.4 years → "5
 years"). An object without a readable timestamp, and a POI the user
@@ -1386,6 +1598,10 @@ line per time range ("09:00 — 18:00"), with a ✕ to delete. Days, opening tim
 are each tappable and open the matching dialog. Under the ranges is "Add time span" (for a
 lunch break: a second range on the same days).
 
+A rule for one day of the year is a row of the same kind, with the day as the tag has it
+("Dec 25", "Nov Th[4]") where the weekdays are. That day is plain text and cannot be tapped: to
+change it, the rule is deleted and entered again. Its times work as in any other row.
+
 "Add opening hours" starts three dialogs in a row:
 
 1. **"Working days"** – a checkbox per weekday, in the order of the device's locale. For the
@@ -1394,13 +1610,55 @@ lunch break: a second range on the same days).
    holidays are not offered (users found the box confusing); a rule read with `PH` keeps it when
    its days are changed. Tapping the days of an existing rule opens the same dialog, with Save
    in place of Next; there "Open 24/7" replaces that rule with `24/7`.
+
+   Under the weekdays of a new rule, when there is a day of the year to offer (see
+   [Days of the year](#days-of-the-year)): a line, the words "Or one day, every year:" and a
+   chip per day – "December 25" or "25 December", as the language of the device writes a date,
+   and "Thanksgiving". A tap on a chip goes straight to the next dialog, for a rule about that
+   day alone; what is ticked among the weekdays is dropped. The chips are not there when the
+   days of an existing rule are changed.
 2. **"Opening at"** – a time picker starting at 09:00 (12- or 24-hour following the system
    setting). Buttons: Closed / Cancel / Next. "Closed" ends the flow with a rule that says the
-   place is closed on those days (`Su off`).
+   place is closed on those days (`Su off`, `Dec 25 off`).
 3. **"Closing at"** – a time picker starting at 18:00. Buttons: Cancel / Save.
+
+For a day of the year both time dialogs have a second line under the title, "December 25, every
+year" – also when a time of an existing rule is changed.
 
 Nothing changes until the last dialog is confirmed; cancelling at any step leaves the value as
 it was.
+
+### Days of the year
+
+A notice on the door in December says "closed on 25 December and 1 January, on the 24th until
+4 pm". The "Working days" dialog offers such days as chips, so that they are entered in the
+same three steps as a weekday. The rule is in `core/hours/HolidayDays.kt`.
+
+| Where the POI is | Days |
+|---|---|
+| Anywhere | 24 December, 25 December, 31 December, 1 January |
+| France (`fr`) | also 1 May and 14 July |
+| United States (`us`) | also 4 July and Thanksgiving, the fourth Thursday of November |
+
+- The country is the one of the POI's position, from the regions file of the
+  [name suggestions](#name-suggestions) (`RegionIndex.countryAt`, the same lookup that picks
+  the local cuisine). Overseas territories count as their country: Guadeloupe is `fr`, Puerto
+  Rico `us`.
+- A day is offered **from one month before it until 14 days after it**, both ends included:
+  25 December from 25 November to 8 January. That is when the notice hangs on the door, and
+  after the first of two days named on it the notice is still there. For a day that moves, the
+  dates are those of the year at hand: Thanksgiving is 26 November in 2026 and 25 November in
+  2027.
+- A day that already has a rule of its own in the value is not offered. Rules kept as written
+  are not looked into: `Dec 25,Jan 01 off` does not take the two chips away.
+- The chips are in the order of their dates, the nearest first.
+- Outside these weeks, and for any other date, there is nothing to tap: such a rule is typed
+  under "All tags".
+
+What is stored is a rule for **every year** (`Dec 25 off`), never one with the year in it
+(`2026 Dec 25 off`), which would be wrong a year later. So the chip is for what the place does
+each year, not for a closure of this winter only – the reason for the words "every year" in the
+dialogs. Nothing is ticked or suggested by itself: plenty of places are open on these days.
 
 ### Choices made on purpose
 
@@ -1411,6 +1669,13 @@ it was.
   then the whole value is regenerated.
 - Later rules pre-select the days that are still free.
 - "Closed on these days" and "Open 24/7" can be entered. Public holidays cannot; existing `PH` days are read, shown and kept.
+- A single date is offered in place of "public holidays": it says no more than the notice on
+  the door does, where `PH off` would claim every public holiday of the country, and apps
+  without a list of holidays (CoMaps, Organic Maps) ignore `PH` but read a date.
+- **Days of the year are written last**, whatever the order of entry. In the syntax a rule
+  replaces what the rules before it say about its days: `Dec 25 off; Mo-Sa 09:00-19:00` is open
+  on 25 December unless that is a Sunday. A value read in that order is put right the next time
+  a rule is edited.
 - A closing time of 00:00 is stored as `24:00`.
 
 ### Model
@@ -1421,7 +1686,15 @@ Each rule is one of:
 - `WeekdayRule` – a set of weekdays (0 = Monday … 6 = Sunday), a "public holidays" flag, and
   either a list of time ranges or the flag "closed". Times are minutes since midnight; an end
   may exceed 24:00 (`26:00` = 1560).
+- `DateRule` – one day of the year, and either a list of time ranges or the flag "closed". The
+  day (`YearDay`) is a date, `DateOfYear(month, day)` for `Dec 25`, or a counted weekday,
+  `NthWeekday(month, weekday, nth)` for `Nov Th[4]`, with `nth` from 1 to 5, or -1 for the last
+  one of the month. Both give the date they fall on in a year, or none: 29 February outside a
+  leap year, a fifth Thursday in a month that has four.
 - `RawRule` – the original text, for everything else.
+
+`WeekdayRule` and `DateRule` are the two kinds of `TimedRule`, which is what the time dialogs
+and a row work with: time ranges or "closed", and a copy of the rule with other times.
 
 **Reading.** `24/7` is all seven days from 00:00 to 24:00. Otherwise a rule is a `WeekdayRule`
 only if it consists of exactly: optional days, optional time ranges, optional `off` or `closed`.
@@ -1434,13 +1707,31 @@ only if it consists of exactly: optional days, optional time ranges, optional `o
   `sunrise`, `||`, open-ended `10:00+`; days without times (`Mo-Fr`), `off` without days, and
   times together with `off`.
 
-**Writing.** Rules are joined with `"; "`.
+A rule that is not a `WeekdayRule` is a `DateRule` if it consists of exactly three words: a
+month, a day, and either time ranges or `off`/`closed`.
+
+- Month: `Jan`…`Dec`, any letter case.
+- Day: a number of one or two digits that the month has (`Feb 29` yes, `Feb 30` no), or a
+  weekday with its count in brackets, `Th[4]`, `Mo[-1]`; the count is 1 to 5 or -1.
+- Times as for weekdays.
+- Still kept as `RawRule`: a range or a list of dates (`Dec 24-26 off`, `Jan 01,Dec 25 off`), a
+  date with a year or a colon (`2026 Dec 25 off`, `Dec 25: off`), a date without times or
+  `off`, `easter`, and a month before weekdays (`Apr-Oct Mo-Su 10:00-18:00`).
+
+**Writing.** Rules are joined with `"; "`, first every rule that is not a `DateRule`, in the
+order they have, then the `DateRule`s, in the order they have.
 
 - Days are listed Monday first. Three or more consecutive days become a range, two do not
   (`Mo,Tu`), and a range never wraps past Sunday. `PH` comes last: `Mo-We,Sa,PH`.
 - Times as `HH:MM-HH:MM`, joined by commas without spaces.
 - A closed rule is `<days> off`.
-- All seven days, no holidays, one range 00:00–24:00 is written `24/7`.
+- A day of the year is the month, a space, and the day of the month with two digits (`Jan 01`,
+  `Dec 25`) or the weekday with its count (`Nov Th[4]`); then the times or `off` as for
+  weekdays. Two digits is how the reference parser of the syntax (opening_hours.js) writes a
+  date; one digit is read too.
+- All seven days, no holidays, one range 00:00–24:00 is written `24/7` when it is the only rule
+  of the value. With another rule beside it, it is `Mo-Su 00:00-24:00`: `24/7; Dec 25 off` is a
+  value that the reference parser warns about. With the other rule deleted it is `24/7` again.
 - With no rules left, the tag is removed.
 
 **Closing time from the picker.** 00:00 becomes 24:00. Any other time at or before the opening
@@ -1541,8 +1832,9 @@ unchanged, and repairing twice gives the same result as once.
 
 **The review** shows the repaired value in the field "Opening hours (OSM)". The line under it
 reads "Parsed cleanly as OpenStreetMap opening_hours." when every rule of what the field holds
-is one the editor reads, otherwise "Could not fully parse as weekday rules; review before
-saving." (until 2026-12-22 one readable rule was enough for the first). What the user types
+is one the editor reads – a rule for a day of the year (`Dec 25 off`) is one of them since
+2026-12-27 – otherwise "Could not fully parse as weekday rules; review before saving." (until
+2026-12-22 one readable rule was enough for the first). What the user types
 there is repaired in the same way when it is stored.
 
 **Day names.** `DayNames.toEnglish` (`core/hours/DayNames.kt`) rewrites day names in English,
@@ -1718,7 +2010,7 @@ first request has usually left by then. Nothing about the POI or the user is sen
 | Website | `website` | `contact:website` | Any link that is none of the others | The address |
 | Menu | `website:menu` | – | The user's choice, see below | The address |
 | Facebook | `contact:facebook` | `facebook` | `facebook.com/NAME`, `/profile.php?id=DIGITS`, `/groups/X`, `/p/X`, `/people/NAME/ID`, `/pages/NAME/ID` | `https://www.facebook.com/` + that path |
-| Instagram | `contact:instagram` | `instagram` | `instagram.com/NAME`; the name has 1–30 letters, digits, `.` or `_` | `https://www.instagram.com/NAME` |
+| Instagram | `contact:instagram` | `instagram` | `instagram.com/NAME`; the name has 1–30 letters, digits, `.` or `_` | `NAME`: the account name alone, without the address and without `@` |
 | X (Twitter) | `contact:twitter` | `twitter` | `x.com/NAME` or `twitter.com/NAME`; 1–15 letters, digits or `_` | `https://x.com/NAME` or `https://twitter.com/NAME`: the domain that was scanned |
 | TikTok | `contact:tiktok` | `tiktok` | `tiktok.com/@NAME` | `https://www.tiktok.com/@NAME` |
 | YouTube | `contact:youtube` | `youtube` | `youtube.com/@HANDLE`, `/channel/ID`, `/c/NAME`, `/user/NAME` | `https://www.youtube.com/` + that path |
@@ -1736,7 +2028,13 @@ first request has usually left by then. Nothing about the POI or the user is sen
 - The profile is looked for in the addresses of the chain from the stored one onward, and the
   first match counts. `instagram.com/bistro` stays that profile when Instagram answers with a
   redirect to its login page.
-- The values are whole addresses, not bare account names.
+- The values are whole addresses, not bare account names, with two exceptions. Instagram stores
+  the account name alone, written as it is in the address:
+  `https://www.instagram.com/Le_Troquet/?igsh=…` gives `contact:instagram=Le_Troquet`.
+  WhatsApp stores the number.
+- `LinkProposal.url` is an address a browser can open in every case: for those two, what
+  `Links.openUrl` makes of the value (`https://www.instagram.com/NAME`,
+  `https://wa.me/DIGITS`).
 
 The keys are the most used ones on taginfo on 2026-12-15: `website` 4 932 380 objects,
 `contact:website` 884 547, `contact:facebook` 483 405, `contact:instagram` 320 441,
@@ -1761,7 +2059,8 @@ when one of the addresses from the stored one onward has, in lower case, a path 
 
 The dialog "Add this link?" shows, under a QR icon:
 
-1. the value that would be stored, monospaced;
+1. the value that would be stored, monospaced: for an Instagram profile the account name, not
+   an address;
 2. "Open in the browser", to look before adding;
 3. only when the code held a forwarder: in small type "The QR code holds qr.example/x9, which
    only forwards to this address." and "Use the link in the code instead", which replaces the
@@ -1771,7 +2070,9 @@ The dialog "Add this link?" shows, under a QR icon:
    key under it;
 5. a note when there is one: "This link is too long for OpenStreetMap: a tag holds 255
    characters at most." / "The POI already has this link." / "This replaces bistro.example."
-   (the value the key has now);
+   (the value the key has now). Values are compared as text: a POI that holds
+   `https://www.instagram.com/bistro` and gets the code of that profile scanned is offered
+   "This replaces instagram.com/bistro.", which turns the address into the name;
 6. "Cancel", and "Add" – labelled "Replace" when the key holds another value, disabled when the
    link is too long or already there.
 
@@ -2113,7 +2414,7 @@ answer "the tags are right": the id the object has stays. All of them only chang
 the editor; nothing is stored until "Save", and they show up in the upload dialog like any
 other edit. Not answering is fine too: the box comes back the next time the POI is opened.
 
-Only the editor shows it. The map and the quick menu give no hint that a POI has a suggestion.
+Only the editor shows it. The map and the preview give no hint that a POI has a suggestion.
 
 ### A completely different name
 
@@ -2440,7 +2741,7 @@ An object with a pending removal is not listed. Deleting the row undoes the remo
 A **pending move** is the pair `lat`, `lon` of the edit row; the `poi` row keeps the position
 the server has. An edit row may hold nothing but a move – its `changes` are then `{}` – and is
 only deleted when changes, move and removal are all gone. Saving tags without naming a position
-("Still here" in the quick menu) keeps the move that is there.
+("Still here" in the preview) keeps the move that is there.
 
 A **new POI** is described under [Storage](#storage). Being new makes it a pending edit by
 itself (`Poi.isModified`). Moving it rewrites the position in its `poi` row; it has no pending
@@ -2506,7 +2807,7 @@ server, then for each disputed tag its key, "Yours: …" and "Theirs: …" ("(no
 tag), and "Anything else you changed on this POI is kept either way." Two buttons, "Take theirs"
 and "Keep mine", for all the tags at once. Closing it without an answer leaves the edit waiting.
 It is reached from the message "Dupont was changed by someone else too. Which version is right?",
-from the quick menu, from the upload dialog, and on the way to the editor, which opens after the
+from the preview of the POI, from the upload dialog, and on the way to the editor, which opens after the
 answer.
 
 ### Upload
@@ -2539,7 +2840,7 @@ object does not hold back the others:
 | 409 – somebody changed the object since it was downloaded | Fetch the current version (`GET …/<id>`, for ways and relations `…/<id>/full` to get a position), put the edit on top of it by the rules [above](#when-somebody-else-changes-the-same-poi), upload again, once. Other people's changes to other tags are kept. If both changed the same tag, the object is not sent again: the edit waits for the user's choice, and the message after the upload says so, with the action "Choose". If the fresh object already has all the changes, nothing is uploaded |
 | 404 or 410 – the object was deleted | The edit and the object are removed locally; the user is told |
 | 401 or 403 | The whole upload stops, the stored login is discarded, the user is asked to log in again |
-| Anything else | The edit stays, with the error text; the second line of the quick menu turns red, and the editor shows the text |
+| Anything else | The edit stays, with the error text; type and pencil in the preview turn red, and the editor shows the text |
 
 **Removals.** For a node that can be deleted: `DELETE /api/0.6/node/<id>` with the same XML
 body as an update but without tags – the API reads `id`, `version`, `changeset`, `lat` and `lon`
@@ -2655,7 +2956,7 @@ layer that the app adds on top of it. One of the two is visible at a time.
 
 | Layer | Source | Attribution shown on the map |
 |---|---|---|
-| Street map | OpenFreeMap's "Bright" style: the asset `map/bright.json`, an unchanged copy of `https://tiles.openfreemap.org/styles/bright` | OpenFreeMap © OpenMapTiles Data from OpenStreetMap |
+| Street map | OpenFreeMap's "Bright" style with two changes (below): the asset `map/bright.json`, made from `https://tiles.openfreemap.org/styles/bright` | OpenFreeMap © OpenMapTiles Data from OpenStreetMap |
 | Aerial imagery | `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}`, 256 px raster tiles up to zoom 19 | Imagery © Esri, Maxar, Earthstar Geographics |
 
 The map can be zoomed to 21. Rotation and tilt are disabled; compass, logo and the library's
@@ -2673,9 +2974,27 @@ There is no key, no account and no limit on use ([terms](https://openfreemap.org
   layers of the style, so with a style that has to be fetched first they are missing for as long
   as it cannot be: tried, a first start without a connection showed an empty map, where the copy
   shows the markers and the position on a plain background. Nor can a change on the server
-  break an installed app. To take over a newer version of the style:
-  `curl -o app/src/main/assets/map/bright.json https://tiles.openfreemap.org/styles/bright`,
-  then look at the map.
+  break an installed app.
+- **The copy differs from OpenFreeMap's style in two things**, both made by
+  `tools/build_map_style.py`:
+  1. *No shops, restaurants and the like.* The three layers that draw them (`poi_r20`,
+     `poi_r7`, `poi_r1`: an icon and a name each) are taken out. The app writes the names of
+     its own POIs (below), and the style's stood beside them a second time, and beside places
+     the app does not list. The layer `poi_transit` stays: bus stops, stations and airports are
+     not POIs of the app, and their names are landmarks.
+  2. *House numbers.* A layer `housenumber` is put where those three were, so above the
+     drawing and below the street names. The tiles have always carried the numbers (their
+     layer `housenumber`, one field of the same name); OpenFreeMap's styles do not draw them.
+     It shows from zoom 17, the zoom the app starts at: Noto Sans Regular, 11 px at zoom 17
+     growing to 13 px at zoom 19, `#85705f` with a white halo 1 px wide, 3 px of room around
+     each number. Where numbers are too dense for all of them, or a street name or a name of
+     the app needs the room, numbers are left out. There are numbers only where OpenStreetMap
+     has addresses.
+
+  Nothing else is touched. To take over a newer version of the style:
+  `python3 tools/build_map_style.py`, which fetches it, makes the two changes and writes the
+  asset; then look at the map. The script stops instead of guessing when the style no longer
+  has those POI layers or has got house numbers of its own. The iOS app bundles the same file.
 - **"Bright", not "Liberty"**, the style OpenFreeMap shows first. Liberty raises the buildings
   in 3D, and even seen from straight above (tilt is disabled) their walls lean over the streets
   and their roofs stand beside the ground plans, by which a POI is placed.
@@ -2683,7 +3002,7 @@ There is no key, no account and no limit on use ([terms](https://openfreemap.org
   about 0.4 m apart at the latitude of Paris. One tile covers 1.6 km × 1.6 km there at all zoom
   levels, and it is large where the map is dense: about 650 KB over the network in the centre of
   Paris.
-- What the raster tiles showed and this style does not: house numbers.
+- House numbers were missing from 2026-12-22, when the raster tiles went, to 2026-12-26.
 - The library keeps what it fetched (its cache, 50 MB unless set otherwise), so a place seen
   before shows without a connection – until the weekly update changes the tile address.
 
@@ -2694,7 +3013,7 @@ noted when the style has loaded – so that the street map is neither downloaded
 underneath. The background stays, as the colour of imagery that has not arrived yet. Above zoom
 19 the imagery tiles are magnified.
 
-The app's own sources and layers (imagery, position, markers) have ids that begin with
+The app's own sources and layers (imagery, position, markers, names) have ids that begin with
 `stillthere-`, which nothing in the style has.
 
 **Never leave the camera on a whole zoom level.** MapLibre chooses the tiles by the whole part
@@ -2720,31 +3039,121 @@ one; the app gives it its own HTTP client, which adds the app's User-Agent
 app downloads areas for offline use, which this app does not do; `tile.openstreetmap.org`
 answered requests without one with "403 Access blocked" images.
 
-**Drawn on top:**
+**Drawn on top**, from the bottom up – the order matters, see "What gives way to what":
 
-- the device position: a blue circle (`#1a73e8`, radius 7, white outline);
-- one marker per listed POI: a 26 dp circle with the POI's list number, dark outline. White =
-  needs checking, light green (`#B2FF59`) = checked, grey (`#BDBDBD`) = closed. A
-  [long untouched POI](#long-untouched-pois) has a yellow ring as well (2.5 dp, `#FFD600`, the
-  colour of its menu's border), drawn just inside the dark outline (1.5 dp): the marker keeps
-  its size, and the outline sets the yellow off from the pale street map. The markers are
-  bitmaps generated per number, state and ring. They may overlap; the nearest POI is drawn on
-  top.
+1. the names of the POIs;
+2. the device position: a blue circle (`#1a73e8`, radius 7, white outline);
+3. the name of the selected POI;
+4. one marker per listed POI;
+5. the pin of the selected POI.
 
-Not drawn by the map but over its view, and therefore fixed on the screen: the two dotted lines
-that point at the centre ([Main screen](#main-screen)) and the pin of the
+**The markers.** A marker is 23.5 dp wide and has three parts, from the inside out:
+
+| Part | Size | Colour |
+|---|---|---|
+| The disc with the icon | Radius 8.25 dp (`MARKER_DISC_DP`): 16.5 dp across, the size CoMaps draws its icons at | The icon's own: see [POI icons](#poi-icons) |
+| The ring, which says what there is to do | 2.5 dp (`MARKER_RING_DP`) | White = needs checking, light green (`#B2FF59`) = checked, grey (`#BDBDBD`) = closed; yellow (`#FFD600`) instead of white or grey for a [long untouched POI](#long-untouched-pois) |
+| A line around the ring | 1 dp (`MARKER_OUTLINE_DP`) | `#37474F`: it sets the white and the pale green off from the pale street map |
+
+- **The ring is the only thing that says "checked"**; the disc keeps the colour of the kind of
+  place. Until 2026-12-26 a marker was a plain dot of 18 dp filled with the colour of its
+  state, with the yellow as a ring inside the outline.
+- **A closed POI is grey all over**: besides the grey ring, its disc is `#9E9E9E`
+  (`MARKER_CLOSED`) with the drawing in white, or, where the drawing stands on a white disc,
+  the drawing is `#9E9E9E`. It keeps the icon of its kind: a closed restaurant shows a grey
+  fork and knife.
+- **A POI without an icon** has an empty disc in `#747E86` (`MARKER_PLAIN`, the grey CoMaps
+  gives public services), `#9E9E9E` when closed, in the same ring.
+- One bitmap for each icon, state and yellow ring that occurs (`MarkerLook`), made when first
+  needed and given to the map under the name `marker-<icon>-<STATE>[-untouched]`, with `plain`
+  for no icon. How one is drawn: [Drawing a marker](#drawing-a-marker).
+- They are **smaller from afar**, where they stand close together: 35 % of their size up to
+  zoom 14 – about 8 dp, the size the dots had there –, growing evenly to the full size at zoom
+  17 (`icon-size` interpolated over the zoom; `MARKER_SMALL_ZOOM`, `MARKER_SMALL_SCALE`,
+  `MARKER_FULL_ZOOM`). Below about zoom 16 the drawing can no longer be made out, and a marker
+  is a dot in the colour of its kind with the ring around it.
+- They may overlap. What matters more to a survey is drawn on top (`symbol-sort-key`): a POI
+  that needs checking over a checked one, that over a closed one.
+- The markers are not drawn before the icons have been read, which happens on a thread of its
+  own when the map is created (0.4 MB of JSON): drawn before, they would all change a moment
+  later. If the file cannot be read, all markers are drawn without an icon.
+- Until 2026-12-26 they were 26 dp wide and carried the POI's place in a list of twelve.
+
+**The pin.** The selected POI has no marker. In its place stands a red pin, 28 × 40 dp, its
+tip on the POI's position (`icon-anchor` bottom): `#EA4335` with a white rim of 1.5 dp, so that
+it shows on any ground, and in its head a disc in the colour the ring of the marker had (42 %
+of the head's radius, outlined in `#B31412`), so that the pin still says whether the POI is
+checked. It does not show the icon; the preview names the kind of place. It is
+drawn above all markers and keeps its size at every zoom. It has a source and a layer of its
+own, as has its name, so that selecting changes nothing about the other markers and names:
+they are not laid out anew, and no name changes sides.
+
+**The names.** What is written is the first line of the preview: the name, or the type for a
+POI without one (`PoiLabel.onMap`). A text of more than 40 characters is cut to its first 39,
+without a space at the end, and "…". Noto Sans Bold 12 px – a font of the street map's style,
+fetched from the same place –, `#1B1B1B`, for a closed POI grey (`#757575`), with a white halo
+1.5 px wide, so that it reads on aerial imagery too, where the names stay while the street map
+goes. A line is at most 9 letter heights wide; a longer name is broken into lines.
+
+- **Where a name stands:** to the left of its marker, as Google Maps has it for most, or else
+  to its right, below it, above it – the first of these where nothing is in the way
+  (`text-variable-anchor` right, left, top, bottom, with `text-radial-offset` 1.6: the marker's
+  radius of 11.75 dp and a gap; with less than 1.45 a name above or below would find its own
+  marker in the way). A name that fits nowhere is left out. To put the names on another
+  side first, change the order of that list (`nameLayer` in `ui/MapPane.kt`).
+- **Not from afar:** below zoom 15 (`NAME_MIN_ZOOM`) only the markers are drawn. They stand too
+  close for names there.
+- **The name of the selected POI** is dark red (`#B31412`) and is always written, at any zoom
+  and whatever lies under it (`text-allow-overlap`). It still looks for a free side first.
+- **What gives way to what.** The library places lettering from the top layer down, and what
+  comes later must keep clear of what is there. From the top: the pin; the markers; the name
+  of the selected POI; the position; the other names; the street map. So
+  - every marker and the pin are drawn (`icon-allow-overlap`), and lettering keeps clear of
+    all of them (`icon-ignore-placement` off, `icon-padding` 0);
+  - the selected POI's name keeps clear of the markers where it can, and the other names keep
+    clear of it. (Placed above the markers it was written across a neighbouring marker.)
+  - among the other names, a POI that needs checking chooses before a checked one, and that
+    before a closed one; within these, in the order of the list, which is the same every time
+    (`symbol-sort-key`);
+  - street names and house numbers give way to a name.
+- **The names have sources of their own**, with the same positions as the markers'. The font
+  is fetched, and the library lays out everything of a source together, once the fonts for
+  that source's lettering have come or have failed to; so in one source with the names, the
+  markers would wait for a font on a slow connection. That is how the library is built, and
+  was not tried. With two sources, without a connection and with an empty cache, the markers
+  were there after four seconds, and the names followed when the connection was back.
+- Every source is given to the map again only when what it holds has changed (`shownMarkers`,
+  `shownNames`, `shownPin`, `shownPinName`, `shownGps`), not with every new position of the
+  device: laid out anew, a name may come to stand on another side of its marker.
+- A font that did not arrive in time leaves a gap: on an emulator that had just started, the
+  request for the part of the font with "’" timed out, and "L’Appartement français" was
+  written "LAppartement français", still so a minute and a half later, until a zoom had the
+  names laid out anew.
+
+Not drawn by the map but over its view, and therefore fixed on the screen: the pin of the
 [placing mode](#choosing-a-position). The centre of the view is where the camera looks only as
 long as the map has no padding; give it none.
 
 A marker stands where the user has the POI (`Poi.position`), so a moved one shows at its new
 place before the upload.
 
-**Taps.** A tap looks for markers within 14 dp. Several can match, because the query returns
-every marker whose icon touches that box; the one whose centre is closest to the finger wins.
-It opens the quick menu of that POI; a tap that finds no marker closes the menu, as does the
-start of any gesture that moves or zooms the map. A long press
+**Taps.** A tap looks for markers, names and the pin within 14 dp: a tap on a name is a tap on
+its marker. Several can match, because the query returns every marker whose icon or name
+touches that box; the one whose position is closest to the finger wins. It selects that POI; a
+tap that finds none ends the selection ([Main screen](#main-screen)). A long press
 anywhere starts adding a POI there. None of this happens in the
 [placing mode](#choosing-a-position).
+
+**Revealing the selected POI** (`MapHolder.reveal`). The preview covers the lower part of the
+map. When the selected POI lies under it, or less than 56 dp above it (`REVEAL_CLEAR_DP`: the
+room for the "my location" button and the status line, which ride on the sheet), the map moves up in 300 ms, just
+as far as it takes. In the same move it goes sideways when the POI is less than 88 dp
+(`REVEAL_SIDE_DP`) from the left or right edge, where that button is. This is what Google Maps does
+when a place is tapped low on the screen. A POI that needs no move up is left where it is,
+whatever its distance from the sides. So is one that is not in view at all: the user has gone
+elsewhere. And nothing moves while tracking: the next position of the device would take the
+map back, and a tap must not end the tracking. The move is the app's own, so it does not count
+as a gesture of the user.
 
 **Camera.** While tracking, the camera follows the device position with a 600 ms animation (the
 first position is jumped to). If the map is zoomed out further than zoom 14 when a position
@@ -2762,17 +3171,20 @@ on it:
 
 | Report | When | Used for |
 |---|---|---|
-| user gesture | A drag, pinch or double tap starts, or a mouse wheel turns; never for a move on the app's order | The quick menu closes |
+| moved by the user, with centre and zoom | A gesture of the user has ended; never for a move on the app's order | Tracking goes off, and the middle of the map becomes the list centre |
 | moving | A gesture or an animation starts | The pin is not to be trusted: confirming is disabled |
-| idle, with centre and zoom | A gesture or an animation has ended; once when the map is ready | Confirming is enabled again; "by the user" as above; in the placing mode the list centre moves to the pin |
-| changed, with centre and zoom | After every completely drawn frame | The position and zoom the placing mode works with |
+| idle, with centre, zoom and the area in view | A gesture or an animation has ended; once when the map is ready | Confirming is enabled again; which POIs are shown; in the placing mode the list centre moves to the pin |
+| changed, with centre, zoom and the area in view | After every completely drawn frame | The position and zoom the placing mode works with; which POIs are shown, while the map is still moving |
+
+Until 2026-12-26 there was a fifth report, "user gesture", for the start of a gesture and for
+the mouse wheel: it closed the quick menu. Nothing closes with a gesture any more.
 
 Two properties of MapLibre made the third report necessary, and both will be met again on iOS
 or behave differently there, so check them:
 
 - A zoom with a mouse wheel (emulator, tablet with a mouse) starts no "moving" and ends in no
-  "idle"; "user gesture" therefore listens for the wheel itself. With idle alone, the panel still believed in zoom 18 after the map had been zoomed
-  out to 16.
+  "idle". With idle alone, the panel still believed in zoom 18 after the map had been zoomed
+  out to 16, and the markers of what a wheel brought into view would be missing.
 - The camera position the library hands out is a copy that it refreshes after a completely
   drawn frame and at the end of gestures and animations. Asked for at the "camera did change"
   event, it is still the previous one. A listener for finished frames, which runs after the
@@ -2780,6 +3192,178 @@ or behave differently there, so check them:
 
 Should an "idle" ever fail to come after a "moving", the pin is trusted again after 1.5 s
 (`SETTLE_TIMEOUT_MS`) instead of never.
+
+## POI icons
+
+A marker on the map shows what kind of place its POI is, with the icons of
+[CoMaps](https://www.comaps.app) (the community's fork of Organic Maps, source code at
+`https://codeberg.org/comaps/comaps`): a fork and knife on orange for a restaurant, a T-shirt on
+purple for a clothes shop, a pill on red for a pharmacy. Both the drawings and the choice of
+one for a tag are CoMaps'. Somebody who knows that map reads this one at once, and the icons
+are free to use (Apache-2.0, see [Credits and licences](#credits-and-licences)).
+
+Nothing of CoMaps runs in the app and nothing is fetched. A script, run by hand, turns its
+icons and rules into one file the app carries, `map/poi_icons.json` (0.4 MB, 305 icons, 567
+rules; an asset beside the map style). The iOS app bundles the same file.
+
+### The file
+
+One JSON object. Each icon and each rule stands on a line of its own, so that a newer version
+shows as a readable change.
+
+| Key | Content |
+|---|---|
+| `source` | Where the icons are from: the address and the revision of the copy of CoMaps |
+| `licence` | The licence, the copyright holders, and that the icons were changed |
+| `icons` | An object: the name of an icon (CoMaps' file name without `.svg`, `restaurant-m`) → the icon |
+| `rules` | A list: which tags have which icon |
+
+**An icon** is `{"disc": "#ec955e", "shapes": [...]}`.
+
+- `shapes` are outlines, to be drawn in their order. They are given in the frame of the
+  marker's disc: **the disc is the circle of radius 1 around (0, 0)**, x to the right, y down.
+- `disc` is the colour CoMaps gives the disc under this drawing. 221 icons have it; their
+  drawing is white. The other 84 have no `disc`: in CoMaps they are a drawing alone (a grey
+  bank card for a cash machine, a blue drop for drinking water), and here they stand on a white
+  disc, fitted into it.
+
+**A shape:**
+
+| Key | Meaning | When missing |
+|---|---|---|
+| `d` | The outline: commands and numbers with one space between them. `M x y` (start), `L x y` (line), `Q x1 y1 x y` (quadratic curve), `C x1 y1 x2 y2 x y` (cubic curve), `Z` (close). All coordinates absolute; nothing else occurs | – |
+| `fill` | The colour to fill it with, `#rrggbb` | Not filled |
+| `evenodd` | `true`: fill by the even-odd rule | Non-zero rule |
+| `stroke` | The colour of a line along it | No line |
+| `width` | The width of that line, in the units of the coordinates | – (always there with `stroke`) |
+| `cap` | The line's ends: `round` or `square` | `butt` |
+| `join` | The line's corners: `round` or `bevel` | `miter` (limit 4, SVG's default) |
+| `alpha` | Opacity of the whole shape, 0 to 1 | 1 |
+
+The outlines need no SVG reader: circles, rectangles, arcs, relative coordinates, transforms and
+inherited attributes of the SVG files are worked out by the script. An app only moves, draws
+lines and curves, and closes.
+
+**A rule** is `{"tag": "amenity=place_of_worship", "also": ["religion=christian"], "icon": "christian-m"}`.
+
+- `tag` is the condition the rule is found by: `key=value`, or `key` alone for any value of
+  that key. Its key is always one of those a POI's main tag can have (amenity, shop, craft,
+  tourism, club, office, healthcare, leisure, emergency, attraction, military, xmas:feature).
+- `also` (optional) lists further conditions on the POI's tags, all of which must hold:
+  `key=value`; `key` – the tag is there and is not `no`; `!key` – the tag is missing or is
+  `no`.
+
+### Which icon a POI has
+
+`PoiIcons.nameFor(tags)`:
+
+1. Take the POI's main tag as everywhere else in the app (`PoiKind.mainKey`,
+   [What counts as a POI](#what-counts-as-a-poi)), without a lifecycle prefix: a closed bakery
+   (`disused:shop=bakery`) has the icon of a bakery. Of several values only the first counts
+   (`bakery;cafe`), as for the label. The other tags are looked at as they are, with the main
+   tag added without its prefix.
+2. Among the rules with `tag` = that key and value whose `also` all hold, take the one with the
+   most conditions in `also`; of equal ones, the first in the file.
+3. If there is none, do the same with the rules whose `tag` is the key alone. CoMaps has such
+   an icon for `shop` (a bag), `office` (a briefcase), `craft`, `club` and `attraction`.
+4. If there is none either, the POI has no icon and its marker an empty disc
+   ([Map](#map)). That is so for an amenity, a tourism or a leisure value CoMaps does not know.
+
+Only rules about the main tag are looked at: a café that also has `shop=bakery` has the cup.
+
+### Drawing a marker
+
+`markerBitmap` in `ui/MapPane.kt`, for one icon, state and yellow ring. Sizes and colours are
+in [Map](#map). On a transparent square of 23.5 dp (rounded up to whole pixels), around its
+middle:
+
+1. a filled circle of radius 11.75 dp in `#37474F` (the line around the ring);
+2. a filled circle of radius 10.75 dp in the colour of the ring;
+3. a filled circle of radius 8.25 dp, the disc: the icon's `disc`; white for an icon without
+   one; `#747E86` for no icon; `#9E9E9E` for a closed POI unless the disc is white;
+4. the icon's shapes in their order, with the coordinate system moved to the middle and
+   scaled by the disc's radius, so that 1 is 8.25 dp – line widths are scaled with it. Each is
+   filled, if it has `fill`, and then stroked, if it has `stroke`, with its `alpha`. For a
+   closed POI every colour that is not `#ffffff` becomes `#9E9E9E`.
+
+All with anti-aliasing. A bitmap is made on the main thread, when its marker is first needed.
+
+### Where the rules and icons come from
+
+`python3 tools/build_poi_icons.py --comaps <a copy of the CoMaps source code>` writes the asset
+(standard library only; the Gradle build does not run it, the result is committed). It reads
+four things under `data/` there and repeats what CoMaps does with them when it builds its
+maps:
+
+1. **`replaced_tags.txt`** – tags CoMaps treats as another tag (`shop=ice_cream` as
+   `amenity=ice_cream`, `office=notary` as `office=lawyer`). Each rule about the new tag gets a
+   copy about the old one, where the old key is one a POI's main tag can have.
+2. **`mapcss-mapping.csv`** – CoMaps' types and the tags that make an object one. A type can
+   be reached by several taggings (`amenity=doctors` or `healthcare=doctor`; `shop=clothes` or
+   `shop=fashion`); the first is the one the style is written against. Types marked as
+   deprecated or moved are left out.
+3. **`styles/default/include/Icons.mapcss`** – the icon of each type. A type's icon is that of
+   the last rule of the file that applies to it at the closest zoom (20), as in CoMaps, where a
+   later rule overrides an earlier one. `icon-image: none` and `zero-icon.svg` mean no icon.
+4. **`styles/default/light/symbols/*.svg`** – the icons, from the light style.
+
+A rule of the asset is one tagging of one type that has an icon, if it asks for one of the keys
+a POI's main tag can have; that condition becomes its `tag`, the others its `also`. Rules for
+kinds of object the app does not list (parking, benches) are in the file too: the script knows
+the keys but not which values the app lists, so a change of
+[what counts as a POI](#what-counts-as-a-poi) needs no new file.
+
+**Converting an icon.** The SVG is read with its groups, transforms, `style` attributes and
+inherited fill and stroke; paths, circles, ellipses, rectangles, polygons and polylines become
+outlines of lines and curves (an arc becomes cubic curves of at most a quarter turn each). Then:
+
+- If the first two shapes are concentric filled circles, the first white and partly
+  transparent, the second opaque and a little smaller (CoMaps' pale rim and coloured disc,
+  drawn as `<circle>` or as a path), the second gives `disc` and the frame: its centre becomes
+  (0, 0) and its radius 1. Both circles are left out; the marker has a ring of its own.
+- Otherwise the drawing is fitted into the disc: the middle of its bounding box becomes (0, 0),
+  and it is scaled so that its farthest point is at 0.8 (`BARE_FILL`). The drawings on CoMaps'
+  own discs reach about 0.7.
+- Coordinates are written with three decimals.
+
+The script stops instead of guessing when an icon uses something it cannot convert (a gradient,
+an element it does not know), when a selector of the style is written in a way it does not
+know, or when it finds fewer than 300 rules or 150 icons. `clip-path` is ignored: the three
+icons that have one clip to their own frame.
+
+**Looking the icons over.** `--sheet icons.svg` also writes a picture of every icon, the
+original beside the marker as the app draws it – to check, checked and closed. After taking
+over a newer CoMaps, look at it (on a Mac without an SVG viewer at hand:
+`qlmanage -t -s 2500 -o <folder> icons.svg` makes a PNG) and then at the map.
+
+**The colours** are CoMaps' and mean the group a place belongs to:
+
+| Disc | Group | Icons |
+|---|---|---|
+| `#BE75A3` purple | Shops | 71 |
+| `#51AB8C` green | Sport | 30 |
+| `#747E86` grey | Public services: bank, post office, school, police, toilets | 28 |
+| `#AA96BC` lilac | Crafts and offices | 25, and one in `#A389BC` |
+| `#EB785D` red-orange | Entertainment: cinema, theatre, nightclub | 18 |
+| `#9C6136` brown | Culture and religion: museum, gallery, places of worship | 16 |
+| `#D85961` red | Health: pharmacy, doctor, dentist, hospital | 14 |
+| `#6D544C` dark brown | Places to stay: hotel, hostel, camp site | 7 |
+| `#EC955E` orange | Food and drink: restaurant, café, bar, pub, fast food, ice cream | 6 |
+| `#0797B8` blue | Water: swimming, marina | 5 |
+
+The green of the sport discs is not the green of a checked POI, which is paler and is the
+ring, not the disc.
+
+**What differs from CoMaps:**
+
+- CoMaps gives an object every type its tags make it and shows the icon of the one its
+  priorities rank first. The app looks at the main tag only.
+- CoMaps shows a closed shop (`disused:shop`) with one icon for all closed businesses and no
+  other closed place at all. The app keeps the icon of the kind and makes it grey.
+- CoMaps draws a place without an icon as a name alone. The app draws an empty disc: every POI
+  has a marker to tap.
+- The icons are those of the closest zoom and of the light style. CoMaps' smaller variants
+  for far zooms and its dark style are not taken over: from afar the markers are scaled down.
 
 ## Location
 
@@ -2803,7 +3387,9 @@ fused provider then leaves the satellites alone. (Until 2026-12-15 the minimum d
 The updates run **only while the app is on screen**: from the activity's `ON_START` to its
 `ON_STOP` (`start`, `stop`), and `start` once more when the permission is given. Off screen the
 app does not use the position at all. After a long time away the first exact fix therefore takes
-as long as the satellite receiver needs, some twenty seconds at worst. (From 2026-12-15 to
+as long as the satellite receiver needs, some twenty seconds at worst. Until then the app has
+the last position the system knows, which `start` offers before the updates begin, and that
+is where the map goes when the app [comes back on screen](#main-screen). (From 2026-12-15 to
 2026-12-17 a foreground service kept the GPS running in the background; it was removed together
 with its three permissions, see the change log.)
 
@@ -2819,7 +3405,9 @@ precise location is allowed.
 
 ## Survey
 
-While the app is on screen it notes which cell towers and Wi-Fi networks the phone hears where,
+**It is off until the user switches it on** – in the menu, or with a yes to
+[the invitation](#the-invitation) – so that a new user is asked nothing about it. Switched
+on, the app notes while it is on screen which cell towers and Wi-Fi networks the phone hears where,
 and sends the notes to two public databases: **BeaconDB**, which needs no account, from the
 start, and **OpenCelliD** once the user has entered an access token. Nothing of it is shown: no
 map, no list of scans – three switches, a field for the token, a few lines of status, and a
@@ -2838,8 +3426,8 @@ queue, sending, the settings), `ui/SurveyUi.kt`.
 All of this has to hold (`SurveyController`, `SurveyPrefs.recording`):
 
 - the app is on screen (from `ON_START` to `ON_STOP`) and the [GPS gate](#the-gps-gate) is open;
-- the [explanation](#the-explanation-shown-once) has been answered;
 - at least one of the switches "Wi-Fi networks" and "Cell towers" is on (`SurveyPrefs.wanted`);
+  in a new install both are off;
 - it is not paused.
 
 `SurveyHost` tells the controller when the app comes on screen and leaves it (`appVisible`,
@@ -2888,57 +3476,75 @@ in a snackbar:
 Screen readers hear "Recording cell towers and Wi-Fi networks. Pause it" / "Recording is
 paused. Go on".
 
-### The explanation, shown once
+### The invitation
 
-The first time the main screen shows with the [GPS gate](#the-gps-gate) open, a dialog asks
-whether the recordings may be made and sent to BeaconDB and OpenCelliD. It cannot be closed
-without an answer (not with Back, not with a tap beside it), and until it is answered nothing is
-recorded. The wording, since the request for this feature asked for a message that says what the
-two databases are:
+Nothing about the survey is asked at the first start. Somebody who has come to use the app
+often is invited to switch the recording on, and reminded now and then for as long as nothing
+is recorded (`SurveyInvite.due`). With `daysUsed` counted as under
+[the suggestion](#a-suggestion-for-those-who-use-the-app-often) – days of use, not of the
+calendar – the dialog is due when both recording switches are off and
 
-> **Do you want to help two public projects?**
+- the user has never decided anything about the recording (`decidedDay` is 0) and the app has
+  been used on at least **3 different days** (`MIN_DAYS`), or
+- the user has decided, and the app has been used on **30 more days** since
+  (`REMIND_AFTER_DAYS`).
+
+**A decision** is an answer to this dialog, either one, or a change of one of the two recording
+switches in the [settings](#settings); each stores the count of days of that moment
+(`decided_day`, never less than 1). So "Not now" is good for thirty days of use, and so is
+switching the recording off by hand: the app does not ask again the next day for what was just
+refused. Somebody who records is never invited.
+
+The wording, short because it comes unasked – what is recorded, whom it helps, how to stop it:
+
+> **Help two open projects?**
 >
-> While Still There is on screen, it can note which cell towers and Wi-Fi networks your phone
-> hears where, and send that on. With it, other devices find out where they are without GPS.
+> You use Still There often. While it is on screen, it can record the cell towers and Wi-Fi
+> networks along your way, for two public projects:
 >
 > • BeaconDB is what major Linux distributions use to tell a laptop or a phone where it is, for
 > free.
 >
 > • OpenCelliD is open data: a map of the world's cell towers that anyone may download and use.
 >
-> (icon) This button in the corner of the map pauses the recording.
->
-> (small) Sent are positions along your way with the towers and networks heard there. No name
-> and no account go with them. Hidden networks, and networks whose owner opted out with
-> “_nomap” in the name, are left out.
->
-> (small) OpenCelliD also needs an access token. You can add it in the menu under “Cell towers
-> and Wi-Fi”, and change your answer there.
->
-> (switch, on) **Send to BeaconDB and OpenCelliD** – "On: recorded along the way and sent." /
-> "Off: nothing is recorded or sent."
+> (small) Sent are positions along your way with the towers and networks heard there, without a
+> name or an account. A button on the map pauses it, and the menu switches it off again, under
+> “Cell towers and Wi-Fi”.
 
-One button, **"Continue"**, stores the answer (`SurveyPrefs.introAnswered`): with the switch off,
-`wifi` and `cells` both become false; with it on they stay as they are, or both become true if
-both were false. Either way `intro_seen` is stored.
+| Button | Effect (`SurveyPrefs.invited`) |
+|---|---|
+| **"Turn on"** | Both switches on; recording starts at once and the [button](#the-button-on-the-map) appears on the map |
+| **"Not now"**, Back, or a tap beside the dialog | Nothing changes |
 
-**The switch is on to begin with.** It opens where the settings stand, and `wifi` and `cells`
-default to true: BeaconDB takes scans without an account or a token, so nothing has to be set up
-before the first scan can go, and the OpenCelliD token can follow whenever the user has one.
-(Three versions on 2026-12-15: first "Record and send" / "Not now", recording nothing without a
-yes; then a statement that recording is on, with "OK" / "Do not record"; now the question.)
+Both store `decided_day`. There is no "never ask again": the reminder is rare enough, and the
+dialog has to stay short. The two sentences about the databases are the ones of the settings
+dialog (`ABOUT_BEACONDB`, `ABOUT_OPENCELLID`); the request for this feature asked for a message
+that says what the two are, and that it helps the major Linux distributions and an open-data
+project.
 
-Two things to keep in a port of the dialog: the switch keeps its position when the phone is
-turned, and it stands **below the scrolling text, not in it**, so it is in view above the
-button on every screen. In landscape the text does not fit, and nobody should say yes to
-something they have not seen. On an ordinary phone held upright all of it shows without
+The dialog waits while the user is in the middle of something (`mayAsk`, see
+[What the app asks, and when](#what-the-app-asks-and-when)) and is not shown before the
+[GPS gate](#the-gps-gate) is open. On an ordinary phone held upright all of it shows without
 scrolling.
+
+**Up to version 0.3 the app asked at its first start** and recorded unless the answer was no
+(a dialog "Do you want to help two public projects?" with a switch that was on to begin with;
+three wordings on 2026-12-15). That dialog is gone. A port needs none of this paragraph; an
+update of an installed app does, see the end of [Settings](#settings).
 
 ### Settings
 
-The menu dialog has a section "Cell towers and Wi-Fi" ("Recording cell towers and Wi-Fi networks
-along the way, for BeaconDB and OpenCelliD.") whose button **"Cell towers and Wi-Fi…"**
-opens a dialog of that name. Top to bottom – what can be changed first, the explanation last:
+The menu dialog has a section "Cell towers and Wi-Fi" whose button **"Cell towers and Wi-Fi…"**
+opens a dialog of that name. The line above the button says how things stand
+(`surveyMenuLine`):
+
+| The switches | Line |
+|---|---|
+| Both off | "Off. Switched on, the app records cell towers and Wi-Fi networks along the way, for BeaconDB and OpenCelliD." |
+| Only "Wi-Fi networks" on | "Recording Wi-Fi networks along the way, for BeaconDB." (Wi-Fi networks go to BeaconDB alone) |
+| "Cell towers" on, alone or with Wi-Fi | "Recording cell towers along the way, for BeaconDB and OpenCelliD." / "Recording cell towers and Wi-Fi networks along the way, …" |
+
+The dialog, top to bottom – what can be changed first, the explanation last:
 
 1. Heading "Record while the app is on screen", then the switch **"Wi-Fi networks"** ("Sent to
    BeaconDB.", or "Wi-Fi is switched off on this phone, so none are heard." when neither Wi-Fi
@@ -2969,20 +3575,35 @@ opens a dialog of that name. Top to bottom – what can be changed first, the ex
    Wi-Fi networks" with the steps of [the suggestion](#a-suggestion-for-those-who-use-the-app-often)
    and its button.
 7. Heading "Where it goes": the sentence about other devices, the two sentences about
-   BeaconDB and OpenCelliD and the small print about what is sent, as in the explanation.
+   BeaconDB and OpenCelliD as in [the invitation](#the-invitation), and the small print about
+   what is sent, here in full: "Sent are positions along your way with the towers and
+   networks heard there. No name and no account go with them. Hidden networks, and networks
+   whose owner opted out with “_nomap” in the name, are left out."
 
 "Done" closes it. Settings are kept in the preferences file `survey`:
 
 | Key | Type, default | Meaning |
 |---|---|---|
 | `paused` | boolean, false | Nothing is recorded; set back to false at every start of the app |
-| `wifi`, `cells` | boolean, true | What is recorded |
+| `wifi`, `cells` | boolean, false | What is recorded |
 | `wifi_only` | boolean, false | Send only while the phone is on Wi-Fi |
 | `opencellid_token` | string, empty | The user's token |
-| `intro_seen` | boolean, false | The explanation was answered |
+| `decided_day` | int, 0 | What `use_days` was when the user last answered [the invitation](#the-invitation) or changed one of the two recording switches; 0 = never |
 | `use_days`, `last_use_day` | int 0, ISO date | See the suggestion below |
 | `throttle_hint_day` | int, 0 | What `use_days` was when the suggestion was last shown; 0 = never |
 | `sent` | long, 0 | Scans sent so far, for the status line |
+
+**An install of version 0.3 or earlier** has a key `intro_seen` in this file, from the
+question that was asked at the first start, and recorded by default. The first read after the
+update turns that into the new settings and removes the key
+(`SurveyPrefs.afterQuestionAtFirstStart`), so that nobody records who has not said yes, and
+nobody who said no is asked again at once:
+
+| Stored by the old version | After the update |
+|---|---|
+| `intro_seen` false: the question was never answered | `wifi` and `cells` false, whatever they were. The invitation comes by its rule |
+| `intro_seen` true, a switch on: the answer was yes | Unchanged: recording goes on |
+| `intro_seen` true, both switches off: the answer was no | `decided_day` = today's count, so the invitation waits thirty days of use |
 
 ### What is recorded
 
@@ -3231,7 +3852,10 @@ OpenCelliD's data is published under CC BY-SA 4.0; what the user sends becomes p
 Android's limit on Wi-Fi scans can only be lifted in the developer options ("Wi-Fi scan
 throttling"), which most people have never opened. So the app suggests it only to someone who
 gains from it (`ThrottleHint.due`): Wi-Fi networks are being recorded, Android limits scans
-right now, and
+right now, the app has been used on at least **3 days since the recording was last decided
+on** (`decidedOnDay`, the `decided_day` of [the invitation](#the-invitation): no second
+dialog right after a yes to the first, or after the switch was turned on in the settings),
+and
 
 - the suggestion was never shown and the app has been used on at least **3 different days**
   (`MIN_DAYS`), or
@@ -3391,7 +4015,7 @@ the app.
 
 ## Tests
 
-`./gradlew testDebugUnitTest` runs 428 JVM tests in `app/src/test/` and `app/src/testDebug/`; no
+`./gradlew testDebugUnitTest` runs 466 JVM tests in `app/src/test/` and `app/src/testDebug/`; no
 device is needed. The second folder holds the tests of the [update check](#update-check),
 whose code a release without the check does not have.
 `NsiTest` reads the two brand files the build has just made (Gradle passes their folder as the
@@ -3399,30 +4023,34 @@ system property `nsi.assets`), so it has to be started through Gradle, as Androi
 
 | File | Covers |
 |---|---|
-| `core/osm/PoiRulesTest.kt` | POI rules, main key, closed/open toggle, marking as gone, check dates (each of the three limits to the day, the end of a month, structures, the stored choice), which POIs are pointed out as long untouched (the limit to the day, the rounding of years, the user's own tick, no timestamp), labels and the tags with a wording of their own, the names of social facilities, which beauty salon is a nail salon, tag differences, changeset comment (also for added and moved POIs and for another kind of place); a new node and its ids, what can be moved, where a moved POI is, comparing and rounding positions |
+| `core/osm/PoiRulesTest.kt` | POI rules, main key, closed/open toggle, marking as gone, check dates (each of the three limits to the day, the end of a month, structures, the stored choice), which POIs are pointed out as long untouched (the limit to the day, the rounding of years, the user's own tick, no timestamp), labels and the tags with a wording of their own, what the map writes beside a marker and where a long name is cut, the names of social facilities, which beauty salon is a nail salon, tag differences, changeset comment (also for added and moved POIs and for another kind of place); a new node and its ids, what can be moved, where a moved POI is, comparing and rounding positions |
+| `core/icons/PoiIconsTest.kt` | [POI icons](#poi-icons). With a small file written into the test: the value before the key alone, only the main tag, only the first of several values, a closed POI, a rule with further tags, a tag asked to be there or to be missing, the first of equal rules; an icon read with its defaults, a missing and an unreadable one. With the asset itself (read from `src/main/assets/`): the icons of common POIs, CoMaps' other taggings and replaced tags, every icon drawable (filled or stroked, starting with `M`, inside the disc's frame), every rule naming an icon that is there |
 | `core/osm/EditMergeTest.kt` | A pending edit on another version of its object: different tags, the same change, conflicts with changed and removed tags, both answers and what comes after them, a conflict that outlives another version or ends by itself, check dates, open and closed as one tag, name, brand and main tag as one question, saving on an old copy, a tick during a conflict, removals and moves |
 | `core/osm/ObsoleteTagsTest.kt` | Which names are completely different and which are corrected, shortened or extended; which tags are suspected, which stay (premises, changed by the user, said by the new brand, an address under `contact:`, the start date of a building); after a change of type: what fits the old one only, keys named after it, the name only when asked |
 | `core/osm/AutoDownloadTest.kt` | When a place without fresh data is downloaded unasked: not while busy or before login, the position while following the device, the zoom while browsing, the 200 m around a failed download |
 | `core/osm/UploadReminderTest.kt` | When uploading is suggested: 50 and 51 pending edits, two hours to the millisecond, nothing pending, a clock that was set back |
 | `core/types/PoiTypesTest.kt` | Every listed type gives an object the app lists, with its own key as main key and the label the rest of the app shows; no type twice; the common choices; the tags that go with a type; the types for elderly people and what their shared main tag stands for; the nail salon, its English and French search words, and the plain beauty salon beside it; search by label, value and synonym, its ranking, accents and punctuation, the limit; which typed tags are accepted and which are not |
 | `core/types/TypeChangeTest.kt` | Exchanging the type: what else stays, the tags that go with the old type, a closed place, a second kind of place, the old type again; what counts as another type and what does not |
-| `core/hours/OpeningHoursTest.kt` | Parsing, formatting, round trips, raw rules, closing time, suggested days |
+| `core/hours/OpeningHoursTest.kt` | Parsing, formatting, round trips, raw rules, closing time, suggested days; a rule for a day of the year read and written (two digits, loose spelling, `Th[4]`), the forms that stay as written, days of the year written last, `24/7` only as the whole value, the date a day falls on in a year |
+| `core/hours/HolidayDaysTest.kt` | [Days of the year](#days-of-the-year): the first and the last day each one is offered, the days of France and of the United States, Thanksgiving in two years, a day with a rule not offered again |
 | `core/hours/DayNamesTest.kt` | Day names of each language into `Mo`…`Su`, dots and accents, English left alone, the same abbreviation read in the language of the text, the cleaned value parsing |
 | `core/hours/SignHoursTest.kt` | [From a photo](#from-a-photo): the two values from the field; every spelling of a time, the 12-hour clock with one "am" or "pm" for both ends, midnight as closing time; what joins the ranges of a day; times without days continuing the rule before; words for several days, `24h/24` and `7j/7`; the words between days and times in each language; several rules without a `;` and when they keep their comma; valid values coming back unchanged; parts not understood kept as written; repairing twice; empty values |
 | `core/ai/SignNameTest.kt` | [A name read in capitals](#a-name-read-in-capitals): which names count as being in capitals and which are left alone; capitals and small letters in the Latin, Cyrillic and Greek alphabets, what stands between the words; link words in six languages, articles inside a phrase and at the start of the name proper; words with an apostrophe; the typographic apostrophe, the accents, `à` and `Thé` in France and none of them elsewhere; acronyms, Roman numerals, numbers and abbreviations; the answer of the brand index; the letter I in Turkey; that every word of the French list has an accent to bring back |
 | `core/cuisine/CuisineTest.kt` | Where the chooser applies, reading and writing the tag, toggling, labels, hand-typed values, suggestions per kind of place and country, search ranking and synonyms; every value in the suggestion lists and the country map is checked to be a listed value |
 | `core/links/LinksTest.kt` | What a code holds (forms of an address, tracking parameters, Wi-Fi and other content), website or menu, every social network with pages that are not profiles, forwarders, redirects within a site, the move to `https`, which key, listing and display, opening a stored value, the length limit |
-| `core/osm/OsmXmlTest.kt` | XML parsing (positions of ways and relations, which objects are members), XML writing and escaping, boxes |
+| `core/osm/OsmXmlTest.kt` | XML parsing (positions of ways and relations, which objects are members), XML writing and escaping, boxes, a box grown around its middle, and when a list cut off at some distance still holds all of a view |
+| `core/sheet/PoiSheetTest.kt` | The sheet of the selected POI: its stop for every state of the app, out of sight while a position is chosen; pulling the preview up, pushing it away, pushing the editor down and out of sight; unsaved changes, also of a new POI; the stop the app itself sends it to; a sheet left somewhere with nothing to show |
 | `core/nsi/NsiTest.kt` | Region lookup, filtering by location, search ranking and applying, against the brand files of the build (Paris and Austin), and one real brand recognised by its name. The data changes daily, so the test only names large brands that have been in NSI for years – Carrefour City, Crédit Agricole, Picard, Au Bureau, H-E-B; if one of them is renamed upstream the test has to follow. Also three of them read in capitals and given their spelling |
 | `core/nsi/BrandMatchTest.kt` | Recognising a brand and completing its tags, against a small index of invented brands written into the test: whole name only, spelling as a separate choice, what is kept and what is brought in line, preserved keys, an object that names the brand already (also one of two namesakes), an object that names another brand – what is replaced and removed, the old brand's name when the index knows it, an operator id, preserved keys – a ruled-out brand and how a refusal is written, other and related kinds of place, closed premises, two brands of one name, an entry without id, a brand not present here, recognition by `brand` and by `operator`, cash machines, the operator of a brand; and, against a second small index, how a brand writes a name read in capitals: its own spelling when only case, accents and apostrophe differ, by its operator, the name as read for an acronym with dots or for two spellings, nothing for other punctuation, an extra name to match on, an unknown name or a brand not present here |
 | `data/OsmApiTest.kt` | The HTTP client against a local fake server: request paths, headers and bodies of download, upload, creation and `DELETE`, the question whether a way uses a node, the split on "too many nodes", how 401 / 409 / 410 are understood |
 | `data/UploaderTest.kt` | A whole upload against a fake server and an in-memory store: a tag edit, a newer version that is merged, a tag both have changed, an edit that waits for an answer (among others and alone), an edit the server already has, one refused object among others, a refused login; deleting a node, marking a way and a member node as gone (never `DELETE`), the fallback after 412, a removal that is dropped after 409 on either path, an object already deleted, nothing pending; a new POI created and stored under the server's id, a refused creation (also with 404) that stays pending; a move with and without tag changes, a node that turns out to be part of a way (with tag changes and alone), a node known to be a member, a move redone after a conflict, a move the server already has, a moved node that is gone |
-| `core/survey/SurveyRulesTest.kt` | Which fix may give a scan its position (accuracy, age, 0/0); which cells are kept, per radio, with the numbers Android uses for "unknown", optional values out of range, age, doubles; which access points are kept (hidden, `_nomap`, `_optout`, address forms, age); when a scan is due and kept (distance, interval, the throttled interval); counting days of use, when the suggestion is first due and when it returns (thirty days of use after each showing, never while the limit is off); the stored JSON read back, with unreadable entries |
+| `core/survey/SurveyRulesTest.kt` | Which fix may give a scan its position (accuracy, age, 0/0); which cells are kept, per radio, with the numbers Android uses for "unknown", optional values out of range, age, doubles; which access points are kept (hidden, `_nomap`, `_optout`, address forms, age); when a scan is due and kept (distance, interval, the throttled interval); counting days of use, when the suggestion is first due and when it returns (thirty days of use after each showing, never while the limit is off, not within three days of the decision about the recording); when the invitation is first due, when it returns, and that nobody who records gets it; the stored JSON read back, with unreadable entries |
 | `data/GpsNeedTest.kt` | What the [GPS gate](#the-gps-gate) asks for, and in which order |
 | `core/survey/SurveyFormatsTest.kt` | The BeaconDB body, field by field (position with and without the optional values, cells of each radio, a 5G cell id beyond 32 bits, access points, names with quotes and accents, an opted-out network that got into the queue), and BeaconDB's answers; the OpenCelliD file line by line for GSM, UMTS, LTE and NR, the number of fields, empty optional values, the device name cut and quoted, and every answer of OpenCelliD's upload address |
 | `data/survey/SurveyUploaderTest.kt` | Whole uploads against a fake server that plays both databases, with an in-memory queue: no token, a token (the multipart parts), batches of 100, BeaconDB down while OpenCelliD works and the next run, a refused token and its correction, a token removed, a refused batch that does not block, no connection, a failing server asked once only, scans with nothing sendable, an empty queue |
-| `ui/SurveyStatusLinesTest.kt` | The defaults of the survey (recording wanted, any connection, no token, nothing before the explanation is answered), the pause, the answers to its question (left as it stands, no, yes after the settings were changed) and the status lines of the "Cell towers and Wi-Fi" dialog: nothing before anything was recorded, the networks of the day, what waits and what was sent, waiting for Wi-Fi with "Wi-Fi only", a refused token as a problem, an emulator |
+| `ui/SurveyStatusLinesTest.kt` | The defaults of the survey (nothing recorded, any connection, no token), the pause, both answers to the invitation, a switch in the settings as an answer, the three cases of an install that was asked at its first start, the line in the menu, and the status lines of the "Cell towers and Wi-Fi" dialog: nothing before anything was recorded, the networks of the day, what waits and what was sent, waiting for Wi-Fi with "Wi-Fi only", a refused token as a problem, an emulator |
 | `ui/EditorSessionTest.kt` | The question about the previous business's tags from typing to answer: removing the ticked ones, keeping all, the old name typed back, another name of the same brand, a picked brand, a new name saved earlier. The same after a change of type, by the chooser and by hand: another business, a correction, a new name after it, a confirmed name, no name, a closed place, a brand with and without something to overwrite, a wrong pick taken back, the cuisine chips, a POI that is being added |
+| `data/ai/ClaudeClientTest.kt` | Against a local fake server: the request that sends a photo and its answer, an error as Anthropic words it; the key check – its path and headers, 401 and 403 as a refusal, 429 and 529 as no answer, no connection, text that cannot be a key not being sent |
 | `data/QrDecoderTest.kt` | Generated pictures: a code anywhere in the frame, turned, with a long address with accents, light on dark, at low contrast; a picture without a code |
 | `data/LinkResolverTest.kt` | Against a local fake server: `HEAD` only, the chain in order with relative and absolute `Location`, a circle, the limit of 4, targets that are no web address, errors, an unreachable server; and `https` first for a plain `http` address (asked once, fallback, redirect to `http`, explicit port) |
 | `core/update/AppUpdateTest.kt` (in `app/src/testDebug/`) | The update check's rules: once a day to the millisecond, an answer from the future, which version is later (with and without `v`, `0.10` and `0.9`, more numbers, versions that are not numbers), a newer release with its APK and size, the same and an older one, drafts and pre-releases, a release without APK, addresses outside GitHub, answers that are not understood |
@@ -3435,7 +4063,11 @@ These tests are the specification for a port: the same inputs must give the same
 On an emulator running Android API level 37, with live OpenStreetMap data around the BHV in Paris:
 
 (Where an entry mentions tiles or the list, it was checked before the list of POIs below the map
-was removed. The rules behind it are unchanged, and the quick menu shows the same things.)
+was removed. Where one mentions the quick menu, numbered markers, the cross or the centre
+lines, it was checked before 2026-12-26, when the sheet took their place: what is said there
+about opening by itself, closing with a gesture, number 13 and the lines no longer exists. What
+the preview shows and what its buttons do is unchanged. The checks of the sheet are under
+"The sheet, the pin and the markers without numbers" below.)
 
 - download, markers, a closed POI shown greyed out;
 - the quick menu: opening it, moving it to another marker, "Still here" (button and marker turn
@@ -3798,6 +4430,14 @@ of the editor, and saving the result. Without a window the camera cannot be turn
 emulator was started with `-grpc <port>` and the camera put in front of the poster with two
 `setPhysicalModel` calls on that port, position (−2.3, 0.32, 2.7) and rotation (0, −150, 0).
 
+**The keyboard in the review, on the emulator** (2026-12-26, a read-only copy, the same method
+and a poster with a name, a website, a phone number and opening hours; the keyboard's state read
+from `dumpsys input_method`): a tap on the "Name" field brought the keyboard up; a tap on the
+checkbox of "Website" unticked it, took the keyboard away and left no field focused; a tap on the
+"Website" field brought the keyboard back; ticking the box again took it away; a tap on the same
+field brought it back, and a typed letter went into that field. "Cancel" stored nothing. Not
+tried: the review opened from the AI icon of the editor (the same dialog), and a phone.
+
 The [app icon](#app-icon) was looked at on the same emulator's home screen, under its round
 mask. The one-colour version for themed icons was only checked as a drawing of the same paths
 in a browser, not on a launcher with themed icons switched on.
@@ -3818,6 +4458,120 @@ in a browser, not on a launcher with themed icons switched on.
 Not tried: a slow connection (the emulator's speed setting had no effect on the downloads), and
 a real phone.
 
+**House numbers and names on the map** (2026-12-26, on a read-only copy of the emulator, at the
+BHV):
+
+- the street map with house numbers and street names, the bus stop "Hôtel de Ville" with its
+  icon, and no shop or restaurant of the style's own; no house numbers one zoom level further
+  out;
+- the names beside the markers, below, above, left and right of them, none on a marker or on
+  another name; the closed "Le Drapeau" in grey; a name of two lines; no house number or street
+  name under a name or a marker; a name partly under the blue dot of the position;
+- a tap on the name "Crêperie Elo" opened the quick menu of its POI;
+- aerial imagery: the names stay and can be read, the house numbers go with the street map;
+- without a connection and with the library's cache deleted: the markers and the position on
+  the plain background, no names; map, house numbers and names by themselves once the
+  connection was back;
+- on the first start after the emulator had booted, when requests still timed out: the street
+  map came without house numbers at first, and one name without its apostrophe (above). A
+  restart of the app showed both.
+
+Not tried: walking (whether names change sides while the map follows the device), names in
+other scripts than Latin, and a real phone.
+
+**Back to the device when the app returns** (2026-12-26, on a read-only copy of the emulator,
+at the BHV; where the map looked was read from the stored list centre after each step):
+
+- the map dragged 60 m away, the home screen, the app again: the map on the device, the "my
+  location" button showing that it follows;
+- the same with the phone put to sleep and woken instead of the home screen;
+- the device somewhere else on return (300 m off, set while the home screen was up): the map
+  there;
+- the phone turned sideways and back with the map dragged away: the map stayed where it was;
+- "+" and the map dragged under the pin, the home screen, the app again: the pin on the same
+  spot, "Cancel" and "Next" still there;
+- a POI selected and its editor open, the home screen, the app again: the editor still open,
+  the map on the device underneath, the POI still selected after back.
+
+Not tried: a real phone with a lock screen that asks for a PIN, split screen, and coming back
+through the login page of the browser.
+
+**The icons on the markers** (2026-12-26, on a read-only copy of the emulator, at the BHV, with
+the 466 unit tests passing):
+
+- every marker with CoMaps' icon in a white ring: fork and knife, burger and cup on orange,
+  T-shirts, bags and glasses on purple, a bed on dark brown, a cross on brown; a cash machine
+  as a grey card and drinking water as a blue drop, both on white; one place without an icon
+  as an empty grey disc;
+- a cinema that had been checked in a green ring; a café and a library nobody had edited for
+  years in a yellow one; two closed fast-food places grey all over, their names grey;
+- "Still here" on a fast-food place: its ring green once the pin had left it;
+- a tap on a marker and on a name: the pin, with a grey disc in its head for the closed place;
+- the names beside, above and below the larger markers as before;
+- two levels out: smaller markers with the drawings still readable; three levels out, at zoom
+  14, markers as small as the dots were, told apart by colour and ring;
+- over aerial imagery: icons and rings read well;
+- the picture of all 305 icons (`--sheet`), each beside CoMaps' original: no drawing differed.
+
+Not tried: a real phone and another screen density than the emulator's (420 dpi), a phone held
+sideways, how long the icons take to read on a slow phone, and a file that cannot be read.
+
+**The sheet, the pin and the markers without numbers** (2026-12-26, on a read-only copy of the
+emulator, at the BHV, with the 440 unit tests passing):
+
+- the map with a dot for every POI in view, white, green, grey and with the yellow ring, no
+  numbers, the names to the left of most and to the right, below or above where the left was
+  taken; house numbers and street names as before;
+- a tap on a dot and a tap on a name: the red pin in place of the dot, the name in red beside
+  it, the preview with its handle; attribution, "+" and the status line riding above it; no
+  other name changed sides;
+- dragging the handle up slowly: the editor appeared under the finger and ended at the top;
+  dragging it down: the preview; pushing the preview down: nothing selected;
+- a tap on the handle from the preview and from the editor; the arrow in the editor; back from
+  the editor and from the preview; a tap beside all markers;
+- with a letter typed into the name: dragging down by the handle sprang back and asked
+  "Discard changes?", "Keep editing" kept it; pulling the form down did not move the sheet and
+  asked nothing; back asked; "Discard" left the preview. Without changes, pulling the form down
+  at its top led to the preview;
+- "Still here" in the preview: "Checked", the pencil, the upload badge, the disc in the pin
+  green;
+- adding: "+" with a POI selected hid the sheet; the type chooser; the editor at the upper
+  stop; dragging it down asked "Discard this new POI?";
+- moving: "Move…" hid the sheet and showed the pin of the placing mode on the POI with no red
+  pin under it; back returned to the editor at the upper stop, and back again to the preview;
+- dumping the screen for a screen reader with the preview open opened no editor and ended no
+  selection;
+- the selection staying while the map was dragged, with "my location", over aerial imagery –
+  where dots, pin and names read well – and when the phone was turned;
+- a POI tapped below where the preview comes up, at the right edge: the map moved it to 56 dp
+  above the sheet and clear of "+";
+- zoomed out: smaller dots; from zoom 15 down no names; two levels out "Zoom in to see all the
+  POIs.", four levels out the 400 nearest as a patch of small dots in the middle;
+- a phone held sideways: the sheet 640 dp wide in the middle, the buttons of the preview
+  beside its text, the editor at the upper stop with the map on both sides. There, "+" beside
+  an editor without changes closed it and started the placing mode; with changes, "+" and the
+  upload button asked "Discard changes?" and did nothing else;
+- turning the phone with the editor open: still open, at the upper stop;
+- the keyboard: the bottom button of the editor above it, the sheet unmoved.
+
+Between two steps the emulator stood still for minutes at a time, because the Mac went to
+sleep; steps taken then looked like taps that were ignored. They were repeated with the Mac
+kept awake.
+
+"+" and "my location" changed places later the same day; the list above names them where
+they were then. Checked afterwards, again on a read-only copy of the emulator at the BHV: "+"
+as the last button of the column at the top right, "my location" alone at the bottom right and
+moving up with the preview of a selected POI; after a drag of the map its icon showed that
+tracking was off, and a tap brought the map back to the device; "+" started the placing mode,
+where only the layer switch was left at the top right and "my location" stood above the panel;
+"Cancel" brought all buttons back. While a download ran, "+" did nothing, as before. Not
+checked there: the phone held sideways.
+
+Not tried: a screen reader (TalkBack) itself, the dark theme and a large font with the sheet,
+the question about a conflict asked from the preview, the AI button, an upload running while
+the sheet is moved, a tablet, walking with the map following the device, and a real phone –
+above all how the drag feels under a finger, which an emulator driven by commands cannot tell.
+
 The update check (2026-12-25), on a read-only copy of the emulator and against the real release
 `v0.3` on GitHub, with a debug build made with `-Pupdate.github=tbo47/stillthere` whose
 `versionName` had been set back to 0.2:
@@ -3834,6 +4588,33 @@ The update check (2026-12-25), on a read-only copy of the emulator and against t
 Not tried: downloading and installing the APK from the browser, which is Chrome's and
 Android's part, and a real phone.
 
+Nothing asked at the first start, the invitation and the Claude key (2026-12-26), on a
+read-only copy of the emulator. Days of use were set by writing `use_days` and `last_use_day`
+into the preferences file `survey` of the debug build, and the file was read after each step:
+
+- a first start with no data and no permission: Android's location question, then the map; no
+  other dialog and no button in the corner; `wifi` and `cells` false, `decided_day` 0;
+- on the third day of use the invitation, all of it on one screen. "Not now" stored
+  `decided_day` 3 and nothing came after a restart; a tap beside the dialog did the same;
+  "Turn on" set both switches, the button appeared, and no second dialog followed;
+- after that yes on day 3: no suggestion about the scan limit on day 5, the suggestion on
+  day 6;
+- the three cases of an install that had been asked at its first start, each with the file an
+  old version would have left: never answered – both switches off, no dialog; yes – recording
+  went on; no – `decided_day` set, no invitation. `intro_seen` was gone in all three;
+- the app brought back on a new day with the menu open: no invitation over the menu, the
+  invitation as soon as "Close" was tapped;
+- the menu line with both switches off and with Wi-Fi alone; a switch turned on in the
+  settings, and off again: no dialog after either;
+- the AI settings with Claude selected: note, both buttons and the field on one screen. An
+  invented key was refused by the real API, the line under the field said so, and nothing was
+  stored. "Get a key" opened the Console's sign-in in a browser tab, and Back led to the
+  dialog as it was left. Without a connection the same key was stored. "Paste" took a copied
+  POI name into the field, which was then refused without a request.
+
+Not tried: a key that Anthropic accepts (none was at hand), the page behind the Console's
+sign-in, the invitation with the phone held sideways, a screen reader, and a real phone.
+
 ## Not done
 
 Deliberate limits of this first version:
@@ -3842,7 +4623,7 @@ Deliberate limits of this first version:
 - Only a node that nothing refers to can be moved. The outline of a building, or a POI that is
   a corner of one, stays where it is.
 - Nothing warns of a duplicate when a POI is added next to an existing one of the same kind;
-  the user sees the numbered markers and decides. And if the answer to a creation is lost on
+  the user sees the markers and their names and decides. And if the answer to a creation is lost on
   the way, the next upload creates the POI again (see [Upload](#upload)).
 - The list of types for new POIs is a snapshot of taginfo's counts and is not refreshed
   automatically; its synonyms and the common choices are hand-picked, and it is English only.
@@ -3869,7 +4650,7 @@ Deliberate limits of this first version:
   a POI that had none does not trigger it by itself, nor does another subtype under the same main
   tag (a nursing home that became another social facility). Removing cannot be undone in the
   editor, except by leaving it with "Discard".
-- The kind of place is changed in the editor only; the quick menu has no shortcut for "something
+- The kind of place is changed in the editor only; the preview has no shortcut for "something
   else is here now".
 - An object with `historic=*` or another main key that is no POI by itself is listed only while
   its POI key comes first in the [main-key list](#what-counts-as-a-poi). Made an office,
@@ -3879,8 +4660,16 @@ Deliberate limits of this first version:
   itself. And the build takes the tip of NSI's main branch, not a release, so two builds of the
   same source on different days differ, and the build needs Python 3
   (see [Where the data comes from](#where-the-data-comes-from)).
-- Opening hours with months, week numbers, sunrise/sunset, comments or fallback rules can be
-  kept and deleted, but not edited in the form.
+- Opening hours with seasons, ranges or lists of dates, week numbers, sunrise/sunset, comments
+  or fallback rules can be kept and deleted, but not edited in the form. Only a rule for a
+  single day of the year is.
+- The [days of the year](#days-of-the-year) are a fixed list: four everywhere, two more in
+  France and two in the United States, each offered only in the weeks around it. No other
+  country has days of its own, there is no way to pick any other date, and nothing is offered
+  for holidays that move with Easter. The label of Thanksgiving is English, like the rest of
+  the app's own text.
+- The AI scanner is not told about notices with dates ("24 Dec: 9h-16h"): its prompt knows
+  weekdays only, and what it makes of such a notice has not been tried.
 - From a QR code only a web address is taken. Phone numbers, e-mail addresses and contact
   cards in a code are shown as text and not stored. Only QR codes are read, no other barcodes.
 - No field for typing a link; that is done under "All tags". Phone and e-mail have no control.
@@ -3914,6 +4703,14 @@ Deliberate limits of this first version:
 - No Bluetooth beacons, although BeaconDB takes them. No CDMA and TD-SCDMA cells.
 - The OpenCelliD token is stored as it is typed, in the app's preferences, like the other
   settings; it is in the app's backup. It is checked only by using it.
+- The invitation to record has no "never ask again"; it returns every thirty days of use for
+  as long as nothing is recorded.
+- Claude reads signs only with a key of the user's own, from an account with Anthropic that
+  is separate from the Claude app and its subscriptions. There is no signing in with Claude
+  instead: that needs a server and a domain of the developer's, see
+  [AI settings dialog](#ai-settings-dialog). The key is stored as it is typed, in the
+  preferences file `ai`, and is in the app's backup; it is checked for being accepted, not
+  for credit.
 - No offset correction for aerial imagery. No zoom-to-fit of the listed POIs.
 - A name the AI scanner reads in capitals gets its accents back only in France and only for a
   list of words, and an acronym with a vowel that is no known brand becomes a word ("Ratp"): see
@@ -3939,13 +4736,16 @@ Loose ends:
 |---|---|---|
 | `core/` (pure Kotlin) | Swift, file by file | Uses only strings, maps, sets, regular expressions, dates, Unicode normalisation, JSON |
 | JUnit tests | XCTest | Translate together with `core/`; `NsiTest` needs the two brand files in the test bundle |
-| MapLibre Native Android | MapLibre Native iOS | The same style file (`map/bright.json`) from the bundle; add imagery and the app's layers when it has loaded; keep the camera off whole zoom levels ([Map](#map)); set the User-Agent through the network configuration |
+| MapLibre Native Android | MapLibre Native iOS | The same style file (`map/bright.json`) from the bundle, house numbers included; add imagery and the app's layers when it has loaded – markers, pin and names are `MLNSymbolStyleLayer`s with the properties and in the order listed under [Map](#map), which are the style specification's and exist on both platforms; keep the camera off whole zoom levels ([Map](#map)); set the User-Agent through the network configuration |
+| Marker bitmaps drawn on a `Canvas` from `map/poi_icons.json` (`markerBitmap`) | The same file from the bundle; a `UIGraphicsImageRenderer` and one `CGPath` for each shape (`move`, `addLine`, `addQuadCurve`, `addCurve`, `closeSubpath`), given to the style with `setImage(_:forName:)` | No SVG code is needed: see [POI icons](#poi-icons). `PoiIcons` is plain Kotlin and translates with `core/`. Read the file off the main thread |
 | OkHttp | URLSession | Set the User-Agent on every request |
 | SAX parser | `XMLParser` | Also event-based, so the parser translates directly |
 | SQLiteOpenHelper | SQLite (directly or through GRDB) | Same schema; a new app can start at version 3 |
 | A pin drawn over the map view | The same: an image in a `ZStack` over the map, its tip at the centre | Not a map annotation: the pin must not move with the map. Read the position from the map's camera (`MLNMapView.centerCoordinate`) |
-| The centre lines, a `Canvas` over the map view | A `Canvas` or two `Path`s with `StrokeStyle(dash:)` in the same `ZStack`, under the buttons, with `.allowsHitTesting(false)` | Draw each arm outwards from the clear circle; stroke the white rim first, its dashes 0.75 dp longer at each end |
-| The quick menu and the status line, stacked over the lower edge of the map | A `VStack` aligned to the bottom of the same `ZStack` | Do not use a sheet (`.sheet` with detents) for the menu: it would cover "+" and the messages, and take taps that are meant for the next marker |
+| The sheet of the selected POI (`BottomSheetScaffold`, a standard bottom sheet with three stops) | A sheet with detents that leaves the map usable: `.sheet` with `.presentationDetents([.height(preview), .large])`, `.presentationBackgroundInteraction(.enabled(upThrough: .height(preview)))` and `.presentationDragIndicator(.visible)`; or a view of the app's own in the `ZStack` if that proves too rigid | Translate `core/sheet/PoiSheet.kt` and its tests first: they say where the sheet belongs and what a move by hand means. The preview detent is as high as the measured preview. Unsaved changes must survive a swipe down: `.interactiveDismissDisabled` while the editor has changes, and the question instead. Check that the selection binding is not cleared by the system's own dismissal before the app has decided |
+| Attribution, "my location", status line and messages riding on the sheet | A `VStack` aligned to the bottom of the `ZStack`, offset by the sheet's visible height up to the preview's | With `.sheet` the height has to be read from the detent; they must not be covered by the preview |
+| The map back on the device when the app returns: `onStop` without `isChangingConfigurations`, then `onStart` | `scenePhase` going to `.background` and back to `.active` (or `UIApplication.didEnterBackgroundNotification` and `willEnterForegroundNotification`) | Locking the phone sends an iOS app to the background too. A turn of the phone does not, so there is nothing to tell apart. `.inactive` alone (the app switcher, a system alert) is not "away" |
+| The red pin of the selected POI | A symbol layer with one feature, as on Android | Not an annotation view: it has to take part in the placing of the names |
 | Long-press listener of the map | A `UILongPressGestureRecognizer` on the map view, converted with `convert(_:toCoordinateFrom:)` | |
 | `FlowRow` of filter chips | A wrapping layout (`Layout` protocol) of toggle buttons | For the cuisine chips |
 | Snackbar with action | A transient banner with an "Undo" button | SwiftUI has no snackbar of its own |
@@ -3954,12 +4754,13 @@ Loose ends:
 | Custom Tab + intent filter | `ASWebAuthenticationSession` with callback scheme `stillthere` | It handles the redirect itself; register the scheme in Info.plist |
 | LocationManager | Core Location (`CLLocationManager`, when-in-use permission) | `desiredAccuracy = kCLLocationAccuracyBest`, `distanceFilter = kCLDistanceFilterNone`, for the same reason as the high-accuracy request here |
 | The GPS gate: `isLocationEnabled`, `MODE_CHANGED_ACTION`, the two settings pages | `CLLocationManager.locationServicesEnabled()` (not on the main thread), `authorizationStatus` and `accuracyAuthorization == .fullAccuracy`, all looked at again in `locationManagerDidChangeAuthorization` | Only the app's own settings page can be opened (`UIApplication.openSettingsURLString`); there is no public address for the system's Location Services page, so the dialog has to describe the way there. iOS asks once only: after a refusal always show the way through the settings. Apple's review may object to an app that does nothing without the location: check the guidelines first |
-| Recording cell towers and Wi-Fi networks (`SurveyCollector`, `core/survey/`, `data/survey/`) | **Nothing.** iOS has no public way to list the Wi-Fi networks in range or to read a cell's identity (`NEHotspotNetwork.fetchCurrent` gives the connected network only, and Core Telephony no cell identity) | Leave out the whole [survey](#survey): the explanation, the button on the map, the settings, the suggestion and the queue. `UIBackgroundModes: location` is not needed either |
+| Recording cell towers and Wi-Fi networks (`SurveyCollector`, `core/survey/`, `data/survey/`) | **Nothing.** iOS has no public way to list the Wi-Fi networks in range or to read a cell's identity (`NEHotspotNetwork.fetchCurrent` gives the connected network only, and Core Telephony no cell identity) | Leave out the whole [survey](#survey): the invitation, the button on the map, the settings, the suggestion and the queue. `UIBackgroundModes: location` is not needed either |
 | Custom Tab on `<web base>/user/new` ("Create an account") | `SFSafariViewController`, or the same `ASWebAuthenticationSession` as the login | OpenStreetMap's login form has a "Sign Up" tab, so the login session alone already lets a newcomer register |
 | CameraX + ZXing | AVFoundation: `AVCaptureSession` with an `AVCaptureMetadataOutput` limited to `.qr`, or VisionKit's `DataScannerViewController` | The system reads the code, so `QrDecoder` has no counterpart. `NSCameraUsageDescription` in Info.plist. Torch: `AVCaptureDevice.torchMode`. The simulator has no camera: scanning can only be tried on a device, everything after it through `LinksTest` |
 | `LinkResolver` on OkHttp | URLSession with a delegate whose `willPerformHTTPRedirection` passes `nil` | That stops the automatic following, so each hop can be recorded. `httpMethod = "HEAD"`, no cookie storage, 2.5 s timeout |
 | Compose | SwiftUI | Time picker: `DatePicker` in hour-and-minute mode |
 | Adaptive launcher icon: background, foreground and one-colour layer | An app icon set with one opaque 1024 × 1024 picture, square corners (the system rounds them) | Render the SVG of [App icon](#app-icon), using the square from 18 to 90 of its canvas as the whole picture; the shop then takes 72 % of the width. The one-colour layer is the start for the tinted variant |
+| `app_name`, the label under the icon | `CFBundleDisplayName` = "Still There" in Info.plist | The home screen cuts a name after about 12 characters there too, so no subtitle in it; the App Store name is set apart from it and may be longer |
 | `BuildConfig` fields from `local.properties` | An untracked `.xcconfig` | For the client id and the server choice |
 | Assets `nsi.jsonl`, `regions.jsonl`, made by the Gradle tasks `fetchNsi`, `fetchBorders`, `generateNsi` | Bundle resources made by a "Run Script" build phase | The files and `tools/build_nsi.py` are used unchanged (a Mac with Xcode has Python 3). The phase replaces the two fetch tasks: `curl -fL --etag-compare f.etag --etag-save f.etag -o f <url>` downloads only what changed; then run the script with `--out` pointing into the built app's resources. Keep the rules of [Where the data comes from](#where-the-data-comes-from): go on with the earlier file when offline, check a download before it replaces the old one |
 
@@ -3970,6 +4771,10 @@ Things that cost time on Android and will have equivalents:
   than as one document.
 - Time formatting for tags must not follow the device locale: `opening_hours` and `check_date`
   always use Western digits (`Locale.ROOT` here; `en_US_POSIX` on iOS).
+- The same for a day of the year in a tag: English month codes and two digits (`Jan 01`). The
+  chip and the line under a dialog's title do follow the device: here the pattern Android gives
+  for the skeleton `MMMMd`, on iOS `setLocalizedDateFormatFromTemplate("MMMMd")`. Format a date
+  in a leap year, so that 29 February has one.
 - A way or relation must be sent back with exactly the node ids and members it was downloaded
   with; the app never looks at them otherwise.
 - Whether a node may be deleted can only be learnt from a `/map` answer, which lists the ways
@@ -4009,8 +4814,15 @@ Things that cost time on Android and will have equivalents:
   writing of an edit in one step (the app uses a mutex), but never hold it during a request.
 - Do not put a login in front of the app: Google Play's review cannot create accounts, and Apple's
   App Review asks for the same. Offer it at upload, as [Logging in](#logging-in) describes. The
-  [GPS gate](#the-gps-gate) comes before the explanation of the survey: one question at
-  a time.
+  only question of the first start is the location; keep to the table under
+  [What the app asks, and when](#what-the-app-asks-and-when) for the rest.
+- The Claude key is entered as on Android ([AI settings dialog](#ai-settings-dialog)):
+  `SFSafariViewController` for "Get a key", `UIPasteboard.general.string` for "Paste" (iOS
+  shows its own paste notice), the same check with URLSession, and the Keychain for the key.
+  iOS has one more way that Android has not: Anthropic's App Attest, in beta, lets an app
+  from the App Store call Claude with no key in it at all – but it bills the developer for
+  every user's photos, where a key of the user's own bills the user. That is a decision
+  about money, not about code.
 - A position request that does not say "best accuracy" lets the system save power by leaving
   the satellites alone. On Android the request needed an explicit quality before the fused
   provider used GPS (see [Location](#location)); check on a device, outdoors, that the reported
@@ -4032,9 +4844,10 @@ Still There is licensed under Apache-2.0, see [LICENSE](LICENSE).
 | OpenStreetMap data | ODbL | Downloaded at run time, and what the street map is drawn from; credited on the map and in the menu |
 | OpenFreeMap | A free public service, see its [terms](https://openfreemap.org/tos/); its code is MIT | Map tiles, fonts and icons of the street map at run time; credited on the map and in the menu |
 | OpenMapTiles | BSD-3-Clause, design CC BY 4.0 | The schema of those tiles; credited on the map, as its licence asks |
-| "Bright" map style (OpenFreeMap's fork of OSM Bright GL Style) | BSD-3-Clause, design CC BY 4.0 | An unchanged copy is bundled as `map/bright.json`; named in the menu |
+| "Bright" map style (OpenFreeMap's fork of OSM Bright GL Style) | BSD-3-Clause, design CC BY 4.0 | A copy with two changes ([Map](#map)) is bundled as `map/bright.json`; named in the menu, which says that it was changed |
 | Noto Sans, Maki icons | SIL Open Font License 1.1, CC0 | The lettering and the icons of the street map, fetched from OpenFreeMap at run time |
 | Esri World Imagery | Esri terms of use | Tiles at run time; credited on the map |
+| CoMaps (with what it inherited from Organic Maps and MAPS.ME) | Apache-2.0; © 2020 My.com B.V. (Mail.Ru Group), 2025 Organic Maps Contributors, 2026 CoMaps Contributors | Its map icons, converted into outlines, and its choice of an icon for a tag are bundled as `map/poi_icons.json` ([POI icons](#poi-icons)). The file names the source, the licence, the copyright holders and that the icons were changed; so does the menu. No code of it is used |
 | name-suggestion-index | BSD-3-Clause | Data converted into `nsi.jsonl` and `regions.jsonl` |
 | country-coder | ISC | Border data converted into `regions.jsonl` |
 | MapLibre Native | BSD-2-Clause | Library |
@@ -4477,3 +5290,133 @@ Still There is licensed under Apache-2.0, see [LICENSE](LICENSE).
   `ui/UpdateUi.kt`, `BuildConfig.UPDATE_REPO`, `AppContainer.updates`; `PRIVACY.md` names GitHub.
   Tests: 405 → 428 (`AppUpdateTest`, `UpdatesTest`, in `app/src/testDebug/`). Checked on the
   emulator against the release v0.3.
+- **2026-12-26** – House numbers on the street map, and the names of the listed POIs beside
+  their markers. The style in the app is no longer an unchanged copy of OpenFreeMap's "Bright":
+  its layers for shops, restaurants and the like are taken out and a layer for house numbers
+  is put in (new `tools/build_map_style.py`, run by hand, which makes `map/bright.json` from
+  the style as it is served). The names are a layer the app adds, with a source of its own:
+  below the marker or else above, right or left of it, left out where nothing is free; a tap
+  on a name is a tap on its marker. Lettering now keeps clear of the markers, the street map's
+  too. The menu says that the style was changed. See [Map](#map). New: `PoiLabel.onMap`;
+  changed: `ui/MapPane.kt`, `ui/Dialogs.kt`. Tests: 428 → 429 (`PoiRulesTest`). Checked on the
+  emulator; not while walking, and not on a phone.
+- **2026-12-26** – The main screen works like Google Maps. Every POI in view has a marker, a
+  dot without a number, with its name to its left where there is room; a tap on a dot or a name
+  selects the POI, which then has a red pin and a red name; a sheet comes up with its preview
+  and a handle, and pulling it up – or a tap on the handle, on "Edit", or on the preview –
+  opens the editor on the same sheet. Gone: the twelve numbered markers around the centre, the
+  two dotted centre lines, the quick menu that opened by itself for the POI nearest to the
+  centre and closed with any gesture, and the editor as a screen of its own. Up to 400 POIs
+  are read for the area in view and half as much around it, and "Zoom in to see all the POIs."
+  says when that was not enough. The selection stays while the map is moved. Unsaved changes
+  are not lost to a swipe: the sheet springs back and asks. See [Main screen](#main-screen)
+  and [Map](#map). New: `core/sheet/PoiSheet.kt`, `PoiStore.nearestIn`, `Repository.inView`
+  and `shownPoi`, `Geo.nearness` and `reaches`, `BBox.center` and `grown`,
+  `MainViewModel.selectPoi`, `clearSelection` and `closeEditorOrAsk`, `MapHolder.reveal`,
+  `EditorOverlays`. Removed: `PoiStore.poisIn`, `Repository.nearest` and `NearbyPoi`,
+  `MainViewModel.openNearestToCenter`, `CentreLines` and `PoiMenu` in `ui/MainScreen.kt`,
+  `MapCallbacks.onUserGesture`. Tests: 429 → 440 (`PoiSheetTest`, `OsmXmlTest`). Checked on
+  the emulator, also held sideways; not with a screen reader and not on a phone.
+- **2026-12-26** – "+" and "my location" change places on the map: "+" is now the last button
+  of the column at the top right, under the layer switch, and "my location" stands alone at
+  the bottom right, where it rides on the sheet and stays while a position is chosen. Nothing
+  else about the two changes. See [Main screen](#main-screen). `MapButtons` no longer holds
+  "my location"; new `MyLocationButton` in `ui/MainScreen.kt`. Checked on the emulator, not
+  held sideways.
+- **2026-12-26** – The name under the icon is "Still There" instead of "Still There – POI
+  survey", which a launcher cut to "Still There – …". See [App icon](#app-icon). Changed:
+  `app_name` in `res/values/strings.xml`; nothing else, and the name sent to servers
+  (`StillThere`) is as before. Checked in the app drawer of the emulator, not on a phone.
+- **2026-12-26** – Nothing is asked at the first start any more except the location. The
+  recording of cell towers and Wi-Fi networks is **off by default**; the dialog of the first
+  start is gone, and somebody who uses the app often is invited instead: on the third day of
+  use, then every thirty days of use while nothing is recorded, with a short text that names
+  BeaconDB (the major Linux distributions) and OpenCelliD (open data). "Not now", or switching
+  the recording off by hand, is good for thirty days of use; the suggestion about the Wi-Fi
+  scan limit keeps three days away from that decision; neither dialog comes over something the
+  user is doing. Installs that were asked at their first start keep their answer, and one that
+  never answered stops recording. The menu says whether anything is recorded. See
+  [What the app asks, and when](#what-the-app-asks-and-when), [The invitation](#the-invitation)
+  and [Settings](#settings). The AI scanner was already on by default with its method chosen at
+  first use; its dialog now helps with the Claude key: a note that the key is not the Claude
+  app's subscription, "Get a key", "Paste", and a check of the key before it is stored. See
+  [AI settings dialog](#ai-settings-dialog), which also says why there is no signing in with
+  Claude. New: `SurveyInvite`, `SurveyPrefs.decidedDay`, `decided`, `invited` and
+  `afterQuestionAtFirstStart`, `SurveyInviteDialog`, `surveyMenuLine`, the `mayAsk` of
+  `SurveyHost`, `ClaudeClient.checkKey` and `KEYS_PAGE`, `KeyCheck`,
+  `PoiAiExtractor.checkClaudeKey`, `MainViewModel.checkClaudeKey`. Removed:
+  `SurveyIntroDialog`, `SurveyPrefs.introSeen` and `introAnswered`, the key `intro_seen`.
+  Changed: `ThrottleHint.due` (`decidedOnDay`), `AiSettingsDialog` (`checkKey`). Tests: 440 →
+  452 (`SurveyRulesTest`, `SurveyStatusLinesTest`, `ClaudeClientTest`). Checked on the
+  emulator; not with a key that Anthropic accepts, and not on a phone.
+- **2026-12-26** – The markers show what kind of place a POI is, with the icons of CoMaps: a
+  fork and knife for a restaurant, a T-shirt for a clothes shop, instead of a plain dot. What
+  the fill of the dot said, the ring around the icon says now: white = needs checking, light
+  green = checked, grey = closed, yellow = not edited for years; a closed POI's icon is grey as
+  well, and a POI CoMaps has no icon for has an empty disc. The icons and the choice of one for
+  a tag are taken from a copy of CoMaps (revision f426279 of 2026-12-26) by a script and
+  carried as one file of outlines, 305 icons and 567 rules; nothing is fetched and no SVG is
+  read in the app. See [POI icons](#poi-icons) and [Map](#map). New: `core/icons/PoiIcons.kt`,
+  `tools/build_poi_icons.py`, the asset `map/poi_icons.json`, `MarkerLook`, `MapHolder.draw`,
+  `MARKER_DISC_DP`, `MARKER_RING_DP`, `MARKER_OUTLINE_DP`, `MARKER_PLAIN`, `MARKER_CLOSED`, a
+  line of credit in the menu. Changed: `markerBitmap`; a marker is 23.5 dp wide instead of 18;
+  `MARKER_SMALL_SCALE` 0.45 → 0.35, so that markers far out are as small as the dots were;
+  `NAME_OFFSET_EM` 1.4 → 1.6; the markers wait for the icons to be read. Removed:
+  `UNTOUCHED_BORDER_DP`. The pin is as it was. Tests: 452 → 466 (`PoiIconsTest`). Checked on
+  the emulator, not on a phone. The screenshots in `screenshots/` still showed the old markers;
+  they were taken again on 2026-12-27 (below).
+- **2026-12-26** – An Instagram profile is stored as the account name alone:
+  `contact:instagram=le_troquet` instead of
+  `contact:instagram=https://www.instagram.com/le_troquet`. This holds for a scanned QR code and
+  for an Instagram address the AI sign scanner reads. The dialog shows the name, "Open in the
+  browser" opens the profile as before, and scanning the profile of a POI that holds its address
+  offers to replace the address by the name. The key is chosen as before (`instagram` only on an
+  object that has that key and not `contact:instagram`), and the other networks still store
+  whole addresses. See [Kinds of link](#kinds-of-link) and [Adding the link](#adding-the-link).
+  Changed: `Links.profile` (Instagram), `Links.propose` (`LinkProposal.url` is an address also
+  where the value is none: Instagram, WhatsApp). Tests: 466 → 468 (`LinksTest`). Not checked on
+  the emulator: only the value changed, the dialog and the row are as they were.
+- **2026-12-26** – In the review of the AI scanner a tap on a checkbox takes the keyboard away,
+  and a tap on a field brings it back: before, the keyboard stayed up once a field had been
+  tapped, and the dialog kept only the room above it. See
+  [AI icon in the editor](#ai-icon-in-the-editor).
+  Changed: `ExtractedFieldRow` in `ui/AiScanUi.kt` (clears the focus before it passes the tick
+  on). No new tests: nothing but the dialog changed. Checked on the emulator, not on a phone.
+- **2026-12-26** – When the app comes back on screen – from another app, or with the phone
+  unlocked – the map goes to where the device is and follows it again, as after a tap on "my
+  location". Before, a map that had been dragged stayed where it was left. Not while a
+  position is being chosen with the pin, and not when the phone is only turned. See
+  [Main screen](#main-screen). New: `MainViewModel.onLeftScreen` and `onBackOnScreen`,
+  `MainActivity.onStart` and `onStop`. No new tests: the rule is two lines in the view model,
+  which has no unit tests. Checked on the emulator, not on a phone.
+- **2026-12-27** – Days of the year in the opening hours. The "Working days" dialog offers, under
+  the weekdays, the days a notice on the door is likely to name – 24, 25 and 31 December and
+  1 January everywhere, 1 May and 14 July in France, 4 July and Thanksgiving in the United
+  States – each from a month before it until two weeks after it. A tap leads to the two time
+  dialogs, so the day can be closed (`Dec 25 off`) or have hours of its own
+  (`Dec 24 09:00-16:00`); the rule holds for every year, and the dialogs say so. Such a rule is
+  now read from a tag and shown as a row with editable times, where it was text "kept as
+  written". Days of the year are always written after the other rules, and `24/7` is written
+  `Mo-Su 00:00-24:00` when another rule stands beside it. See [Opening hours](#opening-hours)
+  and [Days of the year](#days-of-the-year). New: `core/hours/HolidayDays.kt`; `DateRule`,
+  `YearDay`, `DateOfYear`, `NthWeekday`, `TimedRule` and `formatYearDay` in
+  `core/hours/OpeningHours.kt`; `EditorSession.offeredYearDays`. Changed: `OpeningHours.format`
+  and `parse`, the dialogs and the row in `ui/OpeningHoursEditor.kt`, the line about clean
+  parsing of `AiReviewDialog` in `ui/AiScanUi.kt`. Tests: `HolidayDaysTest`, more in `OpeningHoursTest`.
+  The syntax and the effect of the order were checked with opening_hours.js. Checked on the
+  emulator, with its clock and position moved for the American days; not on a phone.
+- **2026-12-27** – The screenshots in `screenshots/`, which the README and the store listing
+  use, are taken again, all 24: the same eight scenes as before (a POI selected, "Still here",
+  the editor, the "Working days" dialog, choosing a position, the kind of place, name
+  suggestions, the upload dialog) for a phone (1080 × 1920 px), a 7-inch tablet
+  (`tablet_7inch/`, 1080 × 1920 px at 288 dpi, 600 dp wide) and a 10-inch tablet held sideways
+  (`tablet_10inch/`, 2560 × 1440 px at 288 dpi). They show the app as it is now: the icons on
+  the markers, the pin and the sheet in place of the numbered markers and the card, the editor
+  on the sheet, the days of the year in the "Working days" dialog. Made on a read-only copy of
+  the emulator with a debug build of this day, the app's data cleared, at the BHV in Paris with
+  OpenStreetMap's data of the day; five POIs are marked "Still here", no account is logged in
+  and nothing was uploaded. PNG without an alpha channel, as Google Play asks. On the tablets
+  the map is at the closer zoom that "+" followed by "Cancel" leaves, so that the names have
+  room. The "Working days" picture shows 24, 25 and 31 December and 1 January because of the
+  date it was made on; at another time of the year the dialog offers other days or none. Three
+  alternative texts in `README.md` now describe what the pictures show. No code changed.

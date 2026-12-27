@@ -27,7 +27,7 @@ enum class AiMethod(
     CLAUDE(
         id = "claude",
         title = "3. Claude (Anthropic API)",
-        description = "Sends the photo to ${ClaudeClient.MODEL}. Highest accuracy on complex signs and menus; requires internet and your API key.",
+        description = "Sends the photo to ${ClaudeClient.MODEL}. Highest accuracy on complex signs and menus; requires internet and an API key of your own.",
     );
 
     companion object {

@@ -1,27 +1,80 @@
 package io.github.tbo47.stillthere.core.hours
 
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.Month
+import java.time.Year
+import java.time.temporal.TemporalAdjusters
+
 /** A time range in minutes since midnight. [end] may be past 24:00 (`26:00` = 1560). */
 data class TimeSpan(val start: Int, val end: Int)
 
 /** One `;`-separated part of an `opening_hours` value. */
 sealed interface OhRule
 
-/**
- * A rule the editor can display and change: some weekdays and/or public holidays, with either
- * time ranges or "off".
- */
+/** A rule the editor can display and change: when it applies, with either time ranges or "off". */
+sealed interface TimedRule : OhRule {
+    val spans: List<TimeSpan>
+
+    /** True for `off`: closed when the rule applies. [spans] is then empty. */
+    val closed: Boolean
+
+    /** The same rule with other times; [closed] goes with no [spans]. */
+    fun withTimes(spans: List<TimeSpan>, closed: Boolean = false): TimedRule
+}
+
+/** Some weekdays and/or public holidays. */
 data class WeekdayRule(
     /** 0 = Monday ... 6 = Sunday. */
     val days: Set<Int>,
     val publicHolidays: Boolean = false,
-    val spans: List<TimeSpan> = emptyList(),
-    /** True for `off`: closed on these days. [spans] is then empty. */
-    val closed: Boolean = false,
-) : OhRule
+    override val spans: List<TimeSpan> = emptyList(),
+    override val closed: Boolean = false,
+) : TimedRule {
+    override fun withTimes(spans: List<TimeSpan>, closed: Boolean) = copy(spans = spans, closed = closed)
+}
+
+/** One day of the year, every year: `Dec 25 off`, `Dec 24 09:00-16:00`, `Nov Th[4] off`. */
+data class DateRule(
+    val day: YearDay,
+    override val spans: List<TimeSpan> = emptyList(),
+    override val closed: Boolean = false,
+) : TimedRule {
+    override fun withTimes(spans: List<TimeSpan>, closed: Boolean) = copy(spans = spans, closed = closed)
+}
+
+/** A day that comes once a year. */
+sealed interface YearDay {
+    /** 1 = January ... 12 = December. */
+    val month: Int
+
+    /** The date in [year], or null when that year has none (29 February, a fifth Monday). */
+    fun dateIn(year: Int): LocalDate?
+}
+
+/** The same date every year: `Dec 25`. */
+data class DateOfYear(override val month: Int, val day: Int) : YearDay {
+    override fun dateIn(year: Int): LocalDate? =
+        if (day <= Month.of(month).length(Year.isLeap(year.toLong()))) LocalDate.of(year, month, day) else null
+}
 
 /**
- * A rule the editor has no controls for (months, week numbers, sunrise, comments, `||`...).
- * It is shown read-only and written back exactly as it was.
+ * A weekday counted within a month: `Nov Th[4]` is the fourth Thursday of November. [weekday] is
+ * 0 = Monday ... 6 = Sunday; [nth] is 1 to 5, or -1 for the last one.
+ */
+data class NthWeekday(override val month: Int, val weekday: Int, val nth: Int) : YearDay {
+    override fun dateIn(year: Int): LocalDate? {
+        val dayOfWeek = DayOfWeek.of(weekday + 1)
+        val adjuster =
+            if (nth < 0) TemporalAdjusters.lastInMonth(dayOfWeek) else TemporalAdjusters.dayOfWeekInMonth(nth, dayOfWeek)
+        // A fifth one that the month does not have is counted on into the next month.
+        return LocalDate.of(year, month, 1).with(adjuster).takeIf { it.monthValue == month }
+    }
+}
+
+/**
+ * A rule the editor has no controls for (date ranges, seasons, week numbers, sunrise, comments,
+ * `||`...). It is shown read-only and written back exactly as it was.
  */
 data class RawRule(val text: String) : OhRule
 
@@ -37,6 +90,7 @@ object OpeningHours {
     const val MINUTES_PER_DAY = 24 * 60
 
     val DAY_CODES = listOf("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
+    val MONTH_CODES = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
     val ALL_DAYS: Set<Int> = (0..6).toSet()
     val WORKING_DAYS: Set<Int> = (0..4).toSet()
 
@@ -53,12 +107,21 @@ object OpeningHours {
     private const val TIME = "\\d{1,2}:\\d{2}"
     private val DAYS_TOKEN = Regex("^(?:$DAY(?:-$DAY)?|PH)(?:,(?:$DAY(?:-$DAY)?|PH))*$", RegexOption.IGNORE_CASE)
     private val TIMES_TOKEN = Regex("^$TIME-$TIME(?:,$TIME-$TIME)*$")
+    private val DAY_OF_MONTH = Regex("^\\d{1,2}$")
+    private val NTH_WEEKDAY = Regex("^($DAY)\\[(-1|[1-5])\\]$", RegexOption.IGNORE_CASE)
 
     fun parse(value: String?): List<OhRule> =
         splitRules(value.orEmpty()).map { parseRule(it) }
 
-    fun format(rules: List<OhRule>): String =
-        rules.joinToString("; ") { formatRule(it) }.trim()
+    /**
+     * The value for [rules]. The days of the year are written last, whatever the order they were
+     * entered in: a rule replaces what the rules before it say about its days, so `Dec 25 off;
+     * Mo-Sa 09:00-19:00` is open on a 25 December that is not a Sunday.
+     */
+    fun format(rules: List<OhRule>): String {
+        val ordered = rules.filter { it !is DateRule } + rules.filterIsInstance<DateRule>()
+        return ordered.joinToString("; ") { formatRule(it, alone = ordered.size == 1) }.trim()
+    }
 
     /** Splits at `;`, except inside a quoted comment. Empty parts are dropped. */
     private fun splitRules(value: String): List<String> {
@@ -78,16 +141,21 @@ object OpeningHours {
 
     private fun parseRule(text: String): OhRule {
         if (text == "24/7") return ALWAYS_OPEN
-        return parseWeekdayRule(text) ?: RawRule(text)
+        return parseWeekdayRule(text) ?: parseDateRule(text) ?: RawRule(text)
+    }
+
+    /** The words of a rule, without the spaces around `,` and `-`; null for a rule with a comment. */
+    private fun tokens(text: String): MutableList<String>? {
+        if ('"' in text) return null
+        return text
+            .replace(Regex("\\s*([,-])\\s*"), "$1")
+            .split(Regex("\\s+"))
+            .toMutableList()
     }
 
     /** `[days] [times] [off]`, or null if the text is anything more than that. */
     private fun parseWeekdayRule(text: String): WeekdayRule? {
-        if ('"' in text) return null
-        val tokens = text
-            .replace(Regex("\\s*([,-])\\s*"), "$1")
-            .split(Regex("\\s+"))
-            .toMutableList()
+        val tokens = tokens(text) ?: return null
 
         var days: Set<Int> = ALL_DAYS
         var publicHolidays = false
@@ -132,6 +200,31 @@ object OpeningHours {
         return WeekdayRule(days, publicHolidays, spans, closed)
     }
 
+    /**
+     * `<month> <day> <times>` or `<month> <day> off`, the day being a number or a counted weekday
+     * (`Th[4]`); null for anything else, a list or a range of dates included.
+     */
+    private fun parseDateRule(text: String): DateRule? {
+        val tokens = tokens(text) ?: return null
+        if (tokens.size != 3) return null
+        val month = MONTH_CODES.indexOfFirst { it.equals(tokens[0], ignoreCase = true) } + 1
+        if (month == 0) return null
+        val nth = NTH_WEEKDAY.matchEntire(tokens[1])
+        val day: YearDay = when {
+            nth != null -> NthWeekday(month, dayIndex(nth.groupValues[1]), nth.groupValues[2].toInt())
+            DAY_OF_MONTH.matches(tokens[1]) ->
+                DateOfYear(month, tokens[1].toInt()).takeIf { it.day in 1..Month.of(month).maxLength() } ?: return null
+            else -> return null
+        }
+        if (tokens[2].lowercase() in setOf("off", "closed")) return DateRule(day, closed = true)
+        if (!TIMES_TOKEN.matches(tokens[2])) return null
+        val spans = tokens[2].split(',').map { range ->
+            val (from, to) = range.split('-')
+            TimeSpan(parseTime(from, 24) ?: return null, parseTime(to, 48) ?: return null)
+        }
+        return DateRule(day, spans)
+    }
+
     private fun dayIndex(code: String): Int =
         DAY_CODES.indexOfFirst { it.equals(code, ignoreCase = true) }
 
@@ -141,17 +234,27 @@ object OpeningHours {
         return h * 60 + m
     }
 
-    private fun formatRule(rule: OhRule): String = when (rule) {
+    /**
+     * [alone]: the rule is the whole value. Only then is "always open" written `24/7`; before
+     * another rule it is `Mo-Su 00:00-24:00`, as `24/7; Dec 25 off` is not read reliably.
+     */
+    private fun formatRule(rule: OhRule, alone: Boolean): String = when (rule) {
         is RawRule -> rule.text
-        is WeekdayRule -> when {
-            isAlwaysOpen(rule) -> "24/7"
-            rule.closed -> "${formatDays(rule)} off"
-            else -> "${formatDays(rule)} ${rule.spans.joinToString(",") { formatSpan(it) }}"
-        }
+        is WeekdayRule -> if (alone && rule == ALWAYS_OPEN) "24/7" else "${formatDays(rule)} ${formatTimes(rule)}"
+        is DateRule -> "${formatYearDay(rule.day)} ${formatTimes(rule)}"
     }
 
-    private fun isAlwaysOpen(rule: WeekdayRule): Boolean =
-        rule == ALWAYS_OPEN
+    private fun formatTimes(rule: TimedRule): String =
+        if (rule.closed) "off" else rule.spans.joinToString(",") { formatSpan(it) }
+
+    /** `Dec 25`, `Jan 01`, `Nov Th[4]`: the day of the month always with two digits. */
+    fun formatYearDay(day: YearDay): String {
+        val month = MONTH_CODES[day.month - 1]
+        return when (day) {
+            is DateOfYear -> String.format(java.util.Locale.ROOT, "%s %02d", month, day.day)
+            is NthWeekday -> "$month ${DAY_CODES[day.weekday]}[${day.nth}]"
+        }
+    }
 
     /**
      * `Mo-Fr`, `Mo,Tu`, `Mo-We,Sa,PH`: three or more consecutive days become a range, days are

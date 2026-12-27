@@ -175,6 +175,20 @@ object PoiLabel {
     /** "Name" if the POI has one, otherwise its type. */
     fun title(tags: Map<String, String>): String = name(tags) ?: type(tags)
 
+    /** The longest lettering the map writes beside a marker, in characters. */
+    const val MAP_LABEL_MAX = 40
+
+    /**
+     * What the map writes beside the POI's marker: its [title], and of a longer one the first
+     * [MAP_LABEL_MAX] − 1 characters and "…". Names of a hundred characters exist, and on the map
+     * one would cover the street it stands in.
+     */
+    fun onMap(tags: Map<String, String>): String {
+        val title = title(tags)
+        if (title.codePointCount(0, title.length) <= MAP_LABEL_MAX) return title
+        return title.substring(0, title.offsetByCodePoints(0, MAP_LABEL_MAX - 1)).trimEnd() + "…"
+    }
+
     /** Values that are abbreviations and read wrong in sentence case. */
     private val UPPERCASE = setOf("atm")
 

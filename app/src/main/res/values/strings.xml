@@ -1,3 +1,4 @@
 <resources>
-    <string name="app_name">Still There – POI survey</string>
+    <!-- Kept short on purpose: a launcher cuts a label after about 12 characters. -->
+    <string name="app_name">Still There</string>
 </resources>

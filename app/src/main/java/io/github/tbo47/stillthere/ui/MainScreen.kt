@@ -1,16 +1,18 @@
+// The sheet at the foot of the map is one of Material's, whose API is still marked experimental.
+@file:OptIn(ExperimentalMaterial3Api::class)
+
 package io.github.tbo47.stillthere.ui
 
 import android.content.ClipData
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -40,20 +42,27 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.BottomSheetScaffold
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SheetState
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberBottomSheetScaffoldState
+import androidx.compose.material3.rememberStandardBottomSheetState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -61,74 +70,90 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.launch
 import io.github.tbo47.stillthere.R
 import io.github.tbo47.stillthere.core.hours.OpeningHours
 import io.github.tbo47.stillthere.core.osm.CheckDate
 import io.github.tbo47.stillthere.core.osm.FreshFor
 import io.github.tbo47.stillthere.core.osm.Geo
+import io.github.tbo47.stillthere.core.osm.Poi
 import io.github.tbo47.stillthere.core.osm.PoiKind
 import io.github.tbo47.stillthere.core.osm.PoiLabel
 import io.github.tbo47.stillthere.core.osm.UploadReminder
+import io.github.tbo47.stillthere.core.sheet.PoiSheet
+import io.github.tbo47.stillthere.core.sheet.SheetAction
+import io.github.tbo47.stillthere.core.sheet.SheetStop
 import io.github.tbo47.stillthere.data.AreaStatus
-import io.github.tbo47.stillthere.data.NearbyPoi
-import io.github.tbo47.stillthere.ui.theme.AttentionYellow
 import io.github.tbo47.stillthere.ui.theme.NoticeBackground
 import io.github.tbo47.stillthere.ui.theme.NoticeText
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import kotlin.math.roundToInt
 
 private val CheckedGreen = Color(0xFF2E7D32)
 
-/** The name in the quick menu of a POI: the line one reads while walking. */
+/** The name in the preview of a POI: the line one reads while walking. */
 private val NameSize = 20.sp
 private val NameLineHeight = 25.sp
 
-/** The other lines of the quick menu: type, opening hours. Large enough to read while walking. */
+/** The other lines of the preview: type, opening hours. Large enough to read while walking. */
 private val MenuLineStyle @Composable get() = MaterialTheme.typography.bodyLarge
-private val UntouchedBorder = 3.dp
 
 /** The type beside the name takes at most this, so a long one does not squeeze the name. */
 private val MenuTypeMaxWidth = 150.dp
 private val MenuButtonPadding = PaddingValues(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)
 
-/** The buttons of the quick menu are tapped while walking: higher than the 40 dp of a plain button. */
+/** The buttons of the preview are tapped while walking: higher than the 40 dp of a plain button. */
 private val MenuButtonHeight = 48.dp
 
 /**
- * From this width on (a phone held sideways) the buttons of the quick menu stand beside its text,
- * not below: height is what is short then, and "+" above the menu would meet the buttons at the top.
+ * From this width on (a phone held sideways) the buttons of the preview stand beside its text,
+ * not below: height is what is short then.
  */
 private val WideMenu = 600.dp
-private val WideMenuButtons = 280.dp
+private val WideMenuButtons = 340.dp
 
-/** How far the quick menu must be swiped up to open the editor; the card follows the finger that far. */
-private val SwipeUpDistance = 40.dp
+/** The strip at the top of the sheet with the handle in it, and the handle itself. */
+private val SheetHandleHeight = 24.dp
+private val SheetHandleTouchWidth = 96.dp
+private val SheetHandleWidth = 32.dp
+private val SheetHandleThickness = 4.dp
+
+/** Pulled up this far by a finger, the preview makes way for the editor under that finger. */
+private val SheetOpenLift = 24.dp
+
+/** How long the preview and the editor take to change places in the sheet. */
+private const val SHEET_FADE_MS = 150
 
 /**
  * The panel of the placing mode: what its text takes at most (a title, two lines of instruction,
@@ -138,16 +163,17 @@ private val PlacingTextHeight = 124.sp
 private val PlacingFrameHeight = 108.dp
 private const val MAX_PLACING_SHARE = 0.45f
 
-/** How far from the centre of the map its lines begin: just outside a marker (26 dp across) that sits there. */
-private val CentreClear = 14.dp
-
 /** The pin of the placing mode; its tip, the middle of its bottom edge, marks the position. */
 private val PinSize = 48.dp
 
 /**
- * The survey screen: the map from edge to edge with a numbered marker per nearby POI. What there
- * is to say or to choose lies over its lower edge, and only then: the quick menu of a tapped
- * marker, a status line, a message.
+ * The survey screen: the map from edge to edge with a marker and a name per POI, and over its
+ * lower edge a sheet for the POI the user tapped. The sheet has three stops ([SheetStop]): out of
+ * sight, a preview of a few lines, and all the way up, where it is the editor. It is dragged
+ * from one to the other by the handle at its top, or by anything on it that is not a control.
+ *
+ * What else there is to say lies over the lower edge of the map too, above the sheet, and only
+ * when there is something: a status line, a message.
  *
  * @param snackbar the app's messages, shown above everything else at the lower edge
  */
@@ -155,6 +181,7 @@ private val PinSize = 48.dp
 fun MainScreen(
     state: MainUiState,
     viewModel: MainViewModel,
+    webBase: String,
     onOpenUpload: () -> Unit,
     onOpenMenu: () -> Unit,
     snackbar: @Composable () -> Unit,
@@ -163,9 +190,10 @@ fun MainScreen(
     var satellite by rememberSaveable { mutableStateOf(false) }
     val aiPrefs by viewModel.aiPrefs.collectAsStateWithLifecycle()
     val placement = viewModel.placement
+    val session = viewModel.editor
+    val poi = state.selected
     val callbacks = remember(viewModel) {
         MapCallbacks(
-            onUserGesture = viewModel::clearSelection,
             onUserMoved = viewModel::onMapMovedByUser,
             onCameraMoving = viewModel::onCameraMoving,
             onCameraChanged = viewModel::onCameraChanged,
@@ -176,130 +204,338 @@ fun MainScreen(
         )
     }
 
-    val selected = if (placement == null) state.pois.indexOfFirst { it.poi.key == state.selected } else -1
-    BackHandler(enabled = selected >= 0 && viewModel.editor == null, onBack = viewModel::clearSelection)
+    // Back from the preview. From the editor, back is the editor's own business.
+    BackHandler(enabled = poi != null && session == null && placement == null, onBack = viewModel::clearSelection)
 
-    BoxWithConstraints(modifier.fillMaxSize()) {
+    // What the sheet shows. Each stays on it while the sheet slides away from it, so they
+    // outlive the selection and the editor they are of.
+    var previewed by remember { mutableStateOf<Poi?>(null) }
+    if (poi != null) previewed = poi
+    var edited by remember { mutableStateOf<EditorSession?>(null) }
+    if (session != null) edited = session
+
+    val density = LocalDensity.current
+    // In pixels; 0 until a preview has been laid out. The sheet shows exactly this much of
+    // itself at its middle stop.
+    var previewHeight by remember { mutableIntStateOf(0) }
+    // A finger is on the sheet.
+    var held by remember { mutableStateOf(false) }
+    val selected by rememberUpdatedState(poi != null)
+
+    // Asked by the sheet whether it may come to rest somewhere – also when nothing moves, to
+    // find out what to offer a screen reader. So it only answers; what the app does about the
+    // sheet having moved is decided below.
+    val mayRest = remember(viewModel) {
+        { value: SheetValue ->
+            PoiSheet.arriving(
+                stop = value.stop(),
+                placing = viewModel.placement != null,
+                editing = viewModel.editor != null,
+                dirty = viewModel.editor?.isDirty == true,
+                selected = viewModel.state.value.selected != null,
+            ).allowed
+        }
+    }
+    val sheet = rememberStandardBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        confirmValueChange = mayRest,
+        skipHiddenState = false,
+    )
+
+    // Cut off at its edges: the sheet waits below the lower one, where the system's bar is.
+    BoxWithConstraints(modifier.fillMaxSize().clipToBounds()) {
         // Always the same height, whatever the panel says at the moment: the map above it, and
         // the pin in its middle, must not move while the user is aiming.
-        val placingHeight: Dp = with(LocalDensity.current) { PlacingTextHeight.toDp() } + PlacingFrameHeight
+        val placingHeight: Dp = with(density) { PlacingTextHeight.toDp() } + PlacingFrameHeight
 
-        Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                MapPane(
-                    modifier = Modifier.fillMaxSize(),
-                    initialCenter = viewModel.savedCenter,
-                    initialZoom = viewModel.savedZoom,
-                    follow = if (state.tracking) state.gps else null,
-                    focus = viewModel.focus,
-                    gps = state.gps,
-                    pois = state.pois,
-                    today = state.today,
-                    freshFor = state.freshFor,
-                    satellite = satellite,
-                    placing = placement != null,
-                    callbacks = callbacks,
-                )
-                // Under everything else that lies on the map, and not together with the pin,
-                // which marks the same point.
-                if (placement == null && state.center != null) {
-                    CentreLines(Modifier.fillMaxSize())
-                }
-                if (placement != null) {
-                    PlacingPin(Modifier.align(Alignment.Center))
-                }
-                MapButtons(
-                    tracking = state.tracking && state.gps != null,
-                    pendingEdits = state.pendingEdits,
-                    placing = placement != null,
-                    onMyLocation = viewModel::enableTracking,
-                    onToggleSatellite = { satellite = !satellite },
-                    onUpload = onOpenUpload,
-                    onUpdate = viewModel::download,
-                    onMenu = onOpenMenu,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
-                )
-                // Alone in its corner: it is a switch for something that runs, not a tool for the map.
-                SurveyButton(
-                    onMessage = viewModel::showMessage,
-                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
-                )
-                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-                    snackbar()
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                        Attribution(if (satellite) ATTRIBUTION_IMAGERY else ATTRIBUTION_STREET_MAP)
-                        Spacer(Modifier.weight(1f))
-                        if (placement == null) {
-                            SmallFloatingActionButton(
-                                onClick = { viewModel.startAdding() },
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.padding(8.dp),
-                            ) {
-                                Icon(Icons.Filled.Add, contentDescription = "Add a POI")
-                            }
-                        }
-                    }
-                    if (selected >= 0) {
-                        val nearby = state.pois[selected]
-                        PoiMenu(
-                            number = selected + 1,
-                            nearby = nearby,
-                            today = state.today,
-                            freshFor = state.freshFor,
-                            enabled = !state.uploading,
-                            onCheck = { viewModel.toggleCheck(nearby.poi) },
-                            onMore = { viewModel.openEditor(nearby.poi.key) },
-                            // Null hides the AI button: it is shown only when turned on in the menu.
-                            onAi = if (aiPrefs.showButton) ({ viewModel.startAiScan(nearby.poi.key) }) else null,
-                            onDecide = { viewModel.decide(nearby.poi.key) },
-                            modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
-                        )
-                    }
-                    StatusLine(
-                        state, placing = placement != null,
-                        onDownload = viewModel::download, onUpload = onOpenUpload,
+        val peek = SheetHandleHeight + with(density) { previewHeight.toDp() }
+        val geometry by rememberUpdatedState(SheetGeometry(constraints.maxHeight, with(density) { peek.roundToPx() }))
+        val openLift = with(density) { SheetOpenLift.toPx() }
+
+        LaunchedEffect(sheet, viewModel) {
+            // The sheet shows what the app is at, and the app follows a sheet moved by hand.
+            launch {
+                var wasHeld = false
+                var rested = sheet.currentValue
+                snapshotFlow {
+                    SheetSignal(
+                        placing = viewModel.placement != null,
+                        editing = viewModel.editor != null,
+                        selected = selected,
+                        held = held,
+                        waiting = viewModel.decision != null || viewModel.openingEditor,
+                        rests = sheet.currentValue,
+                        measured = previewHeight > 0,
                     )
+                }.collectLatest { signal ->
+                    val released = wasHeld && !signal.held
+                    val arrived = signal.rests != rested
+                    wasHeld = signal.held
+                    rested = signal.rests
+                    if (signal.held) return@collectLatest
+                    // Let go of on its way to a stop, or come to rest at one by other means (a
+                    // screen reader's): if that is not where it belongs, the user moved it.
+                    if (released) follow(sheet.targetValue, viewModel) else if (arrived) follow(signal.rests, viewModel)
+                    // A question is open, or the editor is about to: where it belongs is not known yet.
+                    if (viewModel.decision != null || viewModel.openingEditor) return@collectLatest
+                    val wanted = wantedStop(viewModel)
+                    // Not before the preview has a height: the sheet would rise by a guess and then jump.
+                    if (wanted == SheetStop.PREVIEW && previewHeight == 0) return@collectLatest
+                    if (sheet.targetValue.stop() == wanted) return@collectLatest
+                    try {
+                        when (wanted) {
+                            SheetStop.HIDDEN -> sheet.hide()
+                            SheetStop.PREVIEW -> sheet.partialExpand()
+                            SheetStop.DETAILS -> sheet.expand()
+                        }
+                    } catch (e: CancellationException) {
+                        // A finger took the sheet over, which is no reason to stop looking after it.
+                        currentCoroutineContext().ensureActive()
+                    }
                 }
             }
+            // Pulled up by a finger, the editor opens under that finger, not when it lets go.
+            launch {
+                snapshotFlow { held && viewModel.editor == null && sheet.lift(geometry) > openLift }.collect { pulled ->
+                    if (pulled) viewModel.state.value.selected?.let { viewModel.openEditor(it.key) }
+                }
+            }
+        }
+        // Out of sight, the sheet forgets the POI it was about.
+        LaunchedEffect(poi == null, sheet.currentValue) {
+            if (poi == null && sheet.currentValue == SheetValue.Hidden) previewed = null
+        }
 
-            if (placement != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(minOf(placingHeight, this@BoxWithConstraints.maxHeight * MAX_PLACING_SHARE)),
-                ) {
-                    if (state.busy != null) Busy(state.busy) else PlacingPanel(placement, state, viewModel)
+        BottomSheetScaffold(
+            scaffoldState = rememberBottomSheetScaffoldState(bottomSheetState = sheet),
+            sheetPeekHeight = peek,
+            sheetContainerColor = MaterialTheme.colorScheme.surface,
+            sheetShadowElevation = 8.dp,
+            sheetDragHandle = {
+                SheetHandle(
+                    onHeld = { held = it },
+                    // Up from the preview, down from the editor. Never out of sight, which is
+                    // where the sheet itself would go from the top.
+                    onClick = {
+                        if (viewModel.editor != null) viewModel.closeEditorOrAsk()
+                        else viewModel.state.value.selected?.let { viewModel.openEditor(it.key) }
+                    },
+                    label = if (session != null) "Close the details" else "Show the details",
+                )
+            },
+            sheetContent = {
+                Box(Modifier.fillMaxSize().onHeld { held = it }) {
+                    val details by animateFloatAsState(
+                        targetValue = if (session != null) 1f else 0f,
+                        animationSpec = tween(SHEET_FADE_MS),
+                        label = "details",
+                    )
+                    val shown = previewed
+                    if (shown != null && details < 1f) {
+                        PoiPreview(
+                            poi = shown,
+                            today = state.today,
+                            freshFor = state.freshFor,
+                            // Not on its way out, and not while an upload runs.
+                            enabled = poi != null && session == null && !state.uploading,
+                            onCheck = { viewModel.toggleCheck(shown) },
+                            onMore = { viewModel.openEditor(shown.key) },
+                            // Null hides the AI button: it is shown only when turned on in the menu.
+                            onAi = if (aiPrefs.showButton) ({ viewModel.startAiScan(shown.key) }) else null,
+                            onDecide = { viewModel.decide(shown.key) },
+                            modifier = Modifier
+                                .onSizeChanged { previewHeight = it.height }
+                                .graphicsLayer { alpha = 1f - details },
+                        )
+                    }
+                    val open = edited
+                    if (open != null && details > 0f) {
+                        Box(Modifier.fillMaxSize().graphicsLayer { alpha = details }) {
+                            EditorScreen(
+                                session = open,
+                                today = state.today,
+                                freshFor = state.freshFor,
+                                webBase = webBase,
+                                onSave = viewModel::saveEditor,
+                                onDelete = viewModel::deleteEditorPoi,
+                                onMove = viewModel::startMoving,
+                                onSkipLinkCheck = viewModel::skipLinkCheck,
+                                onClose = viewModel::closeEditor,
+                                active = open === session && placement == null,
+                                onAi = if (aiPrefs.showButton) viewModel::startAiScanInEditor else null,
+                            )
+                        }
+                    }
+                }
+            },
+        ) { _ ->
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    MapPane(
+                        modifier = Modifier.fillMaxSize(),
+                        initialCenter = viewModel.savedCenter,
+                        initialZoom = viewModel.savedZoom,
+                        follow = if (state.tracking) state.gps else null,
+                        focus = viewModel.focus,
+                        gps = state.gps,
+                        pois = state.pois,
+                        // The pin of the placing mode is the only one then.
+                        selected = poi.takeIf { placement == null },
+                        covered = if (poi != null && placement == null && previewHeight > 0) geometry.peek else 0,
+                        today = state.today,
+                        freshFor = state.freshFor,
+                        satellite = satellite,
+                        placing = placement != null,
+                        callbacks = callbacks,
+                    )
+                    if (placement != null) {
+                        PlacingPin(Modifier.align(Alignment.Center))
+                    }
+                    MapButtons(
+                        pendingEdits = state.pendingEdits,
+                        placing = placement != null,
+                        onAdd = { viewModel.startAdding() },
+                        onToggleSatellite = { satellite = !satellite },
+                        onUpload = onOpenUpload,
+                        onUpdate = viewModel::download,
+                        onMenu = onOpenMenu,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                    )
+                    // Alone in its corner: it is a switch for something that runs, not a tool for the map.
+                    SurveyButton(
+                        onMessage = viewModel::showMessage,
+                        modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+                    )
+                    // At the lower edge of the map, and above the sheet as far as the preview
+                    // reaches: the editor comes up over them.
+                    Column(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .offset { IntOffset(0, -sheet.rise(geometry)) },
+                    ) {
+                        snackbar()
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                            Attribution(if (satellite) ATTRIBUTION_IMAGERY else ATTRIBUTION_STREET_MAP)
+                            Spacer(Modifier.weight(1f))
+                            // Under the thumb, and still there while a position is chosen.
+                            MyLocationButton(
+                                tracking = state.tracking && state.gps != null,
+                                placing = placement != null,
+                                onClick = viewModel::enableTracking,
+                                modifier = Modifier.padding(8.dp),
+                            )
+                        }
+                        StatusLine(
+                            state, placing = placement != null,
+                            onDownload = viewModel::download, onUpload = onOpenUpload,
+                        )
+                    }
+                }
+
+                if (placement != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(minOf(placingHeight, this@BoxWithConstraints.maxHeight * MAX_PLACING_SHARE)),
+                    ) {
+                        if (state.busy != null) Busy(state.busy) else PlacingPanel(placement, state, viewModel)
+                    }
                 }
             }
         }
     }
 }
 
+/** What moves the sheet, or tells that it was moved. */
+private data class SheetSignal(
+    val placing: Boolean,
+    val editing: Boolean,
+    val selected: Boolean,
+    val held: Boolean,
+    val waiting: Boolean,
+    val rests: SheetValue,
+    val measured: Boolean,
+)
+
+/** In pixels: how high the screen is that the sheet moves on, and how much of itself it shows as a preview. */
+private data class SheetGeometry(val height: Int, val peek: Int)
+
+private fun SheetValue.stop(): SheetStop = when (this) {
+    SheetValue.Hidden -> SheetStop.HIDDEN
+    SheetValue.PartiallyExpanded -> SheetStop.PREVIEW
+    SheetValue.Expanded -> SheetStop.DETAILS
+}
+
+private fun wantedStop(viewModel: MainViewModel): SheetStop = PoiSheet.wanted(
+    placing = viewModel.placement != null,
+    editing = viewModel.editor != null,
+    selected = viewModel.state.value.selected != null,
+)
+
+/** The user sent the sheet to [value]: the app does what that asks for, see [PoiSheet.arriving]. */
+private fun follow(value: SheetValue, viewModel: MainViewModel) {
+    val session = viewModel.editor
+    val selected = viewModel.state.value.selected
+    val answer = PoiSheet.arriving(
+        stop = value.stop(),
+        placing = viewModel.placement != null,
+        editing = session != null,
+        dirty = session?.isDirty == true,
+        selected = selected != null,
+    )
+    when (answer.action) {
+        SheetAction.NOTHING -> Unit
+        SheetAction.OPEN_EDITOR -> selected?.let { viewModel.openEditor(it.key) }
+        SheetAction.CLOSE_EDITOR -> viewModel.closeEditor()
+        SheetAction.ASK_DISCARD -> session?.confirmDiscard = true
+        SheetAction.DESELECT -> viewModel.clearSelection()
+    }
+}
+
+/** Where the top of the sheet is, in pixels from the top of the screen it moves on; null before it has been laid out. */
+private fun SheetState.top(): Float? = try {
+    requireOffset()
+} catch (_: IllegalStateException) {
+    null
+}
+
+/** How far the sheet stands above its preview stop, in pixels; negative below it. */
+private fun SheetState.lift(geometry: SheetGeometry): Float = top()?.let { geometry.height - geometry.peek - it } ?: 0f
+
+/** How much of the lower edge of the map the sheet covers, in pixels, counted no further than its preview reaches. */
+private fun SheetState.rise(geometry: SheetGeometry): Int =
+    top()?.let { (geometry.height - it).roundToInt().coerceIn(0, geometry.peek) } ?: 0
+
+/** Tells whether a finger is on what this is put on, without taking anything away from what that finger does there. */
+private fun Modifier.onHeld(change: (Boolean) -> Unit): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            change(event.changes.any { it.pressed })
+        }
+    }
+}
+
 /**
- * Two dotted lines across the map that point at its centre: the point whose nearest POIs get a
- * marker, number 1 being the closest. They are drawn over the map view and stand still while the map is dragged under them.
- * They stop short of the centre, so that a marker or the device's dot there stays readable, and
- * are dark on a white rim, so that they show on the street map and on imagery alike.
+ * The handle at the top of the sheet: the bar that says it can be dragged. A tap on it does what
+ * a drag would ([onClick]), for whoever cannot drag.
  */
 @Composable
-private fun CentreLines(modifier: Modifier = Modifier) {
-    Canvas(modifier) {
-        val dash = 4.dp.toPx()
-        val gap = 4.dp.toPx()
-        val width = 1.25.dp.toPx()
-        val rim = 0.75.dp.toPx()
-        val clear = CentreClear.toPx()
-        val dark = PathEffect.dashPathEffect(floatArrayOf(dash, gap))
-        val light = PathEffect.dashPathEffect(floatArrayOf(dash + 2 * rim, gap - 2 * rim))
-        // Four arms, each drawn outwards from the centre, so that all begin with a whole dash.
-        for ((dx, dy) in listOf(-1f to 0f, 1f to 0f, 0f to -1f, 0f to 1f)) {
-            val reach = if (dx != 0f) size.width / 2 else size.height / 2
-            fun at(distance: Float) = Offset(size.width / 2 + dx * distance, size.height / 2 + dy * distance)
-            drawLine(Color.White.copy(alpha = 0.7f), at(clear - rim), at(reach), width + 2 * rim, pathEffect = light)
-            drawLine(Color(0xFF212121).copy(alpha = 0.85f), at(clear), at(reach), width, pathEffect = dark)
-        }
+private fun SheetHandle(onHeld: (Boolean) -> Unit, onClick: () -> Unit, label: String) {
+    Box(
+        Modifier
+            .onHeld(onHeld)
+            .clickable(onClickLabel = label, role = Role.Button, onClick = onClick)
+            .size(width = SheetHandleTouchWidth, height = SheetHandleHeight),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(width = SheetHandleWidth, height = SheetHandleThickness)
+                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f), CircleShape),
+        )
     }
 }
 
@@ -352,7 +588,7 @@ private fun PlacingPanel(placement: Placement, state: MainUiState, viewModel: Ma
         )
         Text(
             if (moving != null) "Drag the map until the pin points at where it really is."
-            else "Drag the map until the pin points at the place. POIs that are mapped already keep their numbers on the map.",
+            else "Drag the map until the pin points at the place. POIs that are mapped already stay on the map.",
             style = MaterialTheme.typography.bodyMedium,
         )
         when {
@@ -408,12 +644,12 @@ private fun Attribution(text: String, modifier: Modifier = Modifier) {
     )
 }
 
+/** The column in the upper right corner of the map. */
 @Composable
 private fun MapButtons(
-    tracking: Boolean,
     pendingEdits: Int,
     placing: Boolean,
-    onMyLocation: () -> Unit,
+    onAdd: () -> Unit,
     onToggleSatellite: () -> Unit,
     onUpload: () -> Unit,
     onUpdate: () -> Unit,
@@ -442,20 +678,35 @@ private fun MapButtons(
         SmallFloatingActionButton(onClick = onToggleSatellite) {
             Icon(painterResource(R.drawable.ic_layers), contentDescription = "Switch between map and aerial imagery")
         }
-        SmallFloatingActionButton(onClick = onMyLocation) {
-            Icon(
-                painterResource(if (tracking) R.drawable.ic_my_location else R.drawable.ic_location_searching),
-                contentDescription = if (placing) "Go to my location" else "Follow my location",
-                tint = if (tracking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        if (!placing) {
+            SmallFloatingActionButton(
+                onClick = onAdd,
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = "Add a POI")
+            }
         }
+    }
+}
+
+/** In the lower right corner of the map, riding on the sheet. Its icon says whether the map follows the device. */
+@Composable
+private fun MyLocationButton(tracking: Boolean, placing: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    SmallFloatingActionButton(onClick = onClick, modifier = modifier) {
+        Icon(
+            painterResource(if (tracking) R.drawable.ic_my_location else R.drawable.ic_location_searching),
+            contentDescription = if (placing) "Go to my location" else "Follow my location",
+            tint = if (tracking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
 /**
  * One line at the lower edge of the map, only when there is something to say: what is running,
  * that the area is not downloaded (or old; tapping fetches it), that changes have been waiting
- * for their upload (tapping opens the upload dialog), or why there are no markers.
+ * for their upload (tapping opens the upload dialog), why there are no markers, or that not all
+ * POIs have one.
  * While a position is chosen the panel below the map says the rest.
  */
 @Composable
@@ -485,10 +736,9 @@ private fun StatusLine(state: MainUiState, placing: Boolean, onDownload: () -> U
             NoticeBackground, NoticeText,
             onClick = onDownload,
         )
-        state.areaStatus == AreaStatus.FRESH && state.pois.isEmpty() && !placing -> {
-            val radius = (if (state.far) MainViewModel.FAR_RADIUS_M else MainViewModel.NEAR_RADIUS_M).roundToInt()
-            StatusText("No POIs within $radius m.", neutral, onNeutral)
-        }
+        state.areaStatus == AreaStatus.FRESH && state.pois.isEmpty() && !placing ->
+            StatusText("No POIs on this part of the map.", neutral, onNeutral)
+        state.more && !placing -> StatusText("Zoom in to see all the POIs.", neutral, onNeutral)
     }
 }
 
@@ -551,17 +801,16 @@ private fun Busy(text: String) {
 }
 
 /**
- * The quick menu of the POI whose marker the user tapped, or the one nearest to the centre of the map: which one it is,
- * and "Still here". A tap anywhere else on the card, or swiping it up, opens the editor ([onMore]), the
- * way to everything else about it; the handle at its top hints at the swipe.
+ * The preview of the selected POI, which is what the sheet shows at its middle stop: which one it
+ * is, and "Still here". A tap anywhere else on it opens the editor ([onMore]), as pulling the
+ * sheet up does: the way to everything else about the POI.
  *
  * @param enabled false while an upload runs, which must not meet with a new change. A download may:
  *                what it brings is put under the change, see [io.github.tbo47.stillthere.core.osm.EditMerge]
  */
 @Composable
-private fun PoiMenu(
-    number: Int,
-    nearby: NearbyPoi,
+private fun PoiPreview(
+    poi: Poi,
     today: LocalDate,
     freshFor: FreshFor,
     enabled: Boolean,
@@ -571,116 +820,76 @@ private fun PoiMenu(
     onDecide: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val poi = nearby.poi
     val tags = poi.tags
     val disused = PoiKind.isDisused(tags)
     // Checking is offered where it adds something: the server copy is old, or to undo a check.
     // A POI the user added was checked by adding it.
     val canToggle = !poi.isNew && (CheckDate.KEY in poi.changes || CheckDate.needsCheck(poi.element.tags, today, freshFor))
-    // Nobody has edited it for years: a yellow border, as on its marker. The editor says why.
-    val untouched = CheckDate.untouchedYears(poi, today, freshFor)
-    // The swipe detector lives as long as the card; these keep it on the current POI and state.
-    val openEditor by rememberUpdatedState(onMore)
-    val canOpen by rememberUpdatedState(enabled)
-    // How far the card follows the finger up, in pixels (≤ 0); back to 0 when the finger lifts.
-    var lift by remember { mutableFloatStateOf(0f) }
-    // Shared with the name, which takes its own taps for the long press: the card ripples either way.
+    // Shared with the name, which takes its own taps for the long press: the preview ripples either way.
     val press = remember { MutableInteractionSource() }
 
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 4.dp,
-        border = untouched?.let { BorderStroke(UntouchedBorder, AttentionYellow) },
-        modifier = modifier.fillMaxWidth().graphicsLayer { translationY = lift }.semantics {
-            // A colour says nothing to a screen reader.
-            if (untouched != null) stateDescription = untouchedText(untouched)
-        },
-    ) {
-        // Inside the Surface, so that the ripple of a tap follows its rounded corners. The buttons
-        // take their own taps; a vertical drag that starts on one still swipes the card.
-        Column(
-            Modifier
-                .clickable(
-                    interactionSource = press,
-                    indication = ripple(),
-                    enabled = enabled,
-                    onClickLabel = "Edit details",
-                    onClick = onMore,
-                )
-                .pointerInput(Unit) {
-                    val threshold = SwipeUpDistance.toPx()
-                    var dragged = 0f
-                    detectVerticalDragGestures(
-                        onDragStart = { dragged = 0f },
-                        onDragEnd = {
-                            lift = 0f
-                            if (canOpen && dragged <= -threshold) openEditor()
-                        },
-                        onDragCancel = { lift = 0f },
-                    ) { change, dy ->
-                        change.consume()
-                        if (canOpen) {
-                            dragged += dy
-                            lift = dragged.coerceIn(-threshold, 0f)
-                        }
-                    }
-                },
-        ) {
-            Box(
-                Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .padding(top = 6.dp)
-                    .size(width = 32.dp, height = 4.dp)
-                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f), CircleShape),
+    // The buttons take their own taps; a drag that starts anywhere on it moves the sheet.
+    BoxWithConstraints(
+        modifier
+            .fillMaxWidth()
+            .clickable(
+                interactionSource = press,
+                indication = ripple(),
+                enabled = enabled,
+                onClickLabel = "Edit details",
+                onClick = onMore,
             )
-            BoxWithConstraints(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)) {
-                val wide = maxWidth >= WideMenu
-                val text: @Composable (Modifier) -> Unit = { PoiMenuText(number, nearby, disused, enabled, press, onMore, onDecide, it) }
-                val buttons: @Composable (Modifier) -> Unit = {
-                    PoiMenuButtons(
-                        disused = disused,
-                        needsCheck = CheckDate.needsCheck(tags, today, freshFor),
-                        canToggle = canToggle,
-                        enabled = enabled,
-                        onCheck = onCheck,
-                        onAi = onAi,
-                        modifier = it,
-                    )
-                }
-                if (wide) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        text(Modifier.weight(1f).padding(end = 12.dp))
-                        buttons(Modifier.width(WideMenuButtons))
-                    }
-                } else {
-                    Column {
-                        text(Modifier.fillMaxWidth())
-                        buttons(Modifier.fillMaxWidth().padding(top = 8.dp))
-                    }
-                }
+            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+    ) {
+        val wide = maxWidth >= WideMenu
+        val text: @Composable (Modifier) -> Unit = {
+            PoiPreviewText(poi, disused, CheckDate.untouchedYears(poi, today, freshFor), enabled, press, onMore, onDecide, it)
+        }
+        val buttons: @Composable (Modifier) -> Unit = {
+            PoiPreviewButtons(
+                disused = disused,
+                needsCheck = CheckDate.needsCheck(tags, today, freshFor),
+                canToggle = canToggle,
+                enabled = enabled,
+                onCheck = onCheck,
+                onMore = onMore,
+                onAi = onAi,
+                modifier = it,
+            )
+        }
+        if (wide) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                text(Modifier.weight(1f).padding(end = 12.dp))
+                buttons(Modifier.width(WideMenuButtons))
+            }
+        } else {
+            Column {
+                text(Modifier.fillMaxWidth())
+                buttons(Modifier.fillMaxWidth().padding(top = 8.dp))
             }
         }
     }
 }
 
 /**
- * What the quick menu says about its POI: the name with the type at the right end of its line,
- * then the opening hours. A long press on the name copies it; a tap opens the editor, as anywhere
- * on the card ([press] is the card's, so that the card ripples).
+ * What the preview says about its POI: the name with the type at the right end of its line, then
+ * the opening hours, and what there is to point out. A long press on the name copies it; a tap
+ * opens the editor, as anywhere on the preview ([press] is the preview's, so that all of it ripples).
+ *
+ * @param untouched for how many years nobody has edited the POI, when that is long: its marker
+ *                  on the map has a yellow border for it
  */
 @Composable
-private fun PoiMenuText(
-    number: Int,
-    nearby: NearbyPoi,
+private fun PoiPreviewText(
+    poi: Poi,
     disused: Boolean,
+    untouched: Int?,
     enabled: Boolean,
     press: MutableInteractionSource,
     onMore: () -> Unit,
     onDecide: () -> Unit,
     modifier: Modifier,
 ) {
-    val poi = nearby.poi
     val tags = poi.tags
     val name = PoiLabel.name(tags)
     val clipboard = LocalClipboard.current
@@ -690,7 +899,7 @@ private fun PoiMenuText(
     Column(modifier) {
         Row {
             Text(
-                text = "$number. ${name ?: PoiLabel.type(tags)}",
+                text = name ?: PoiLabel.type(tags),
                 style = MaterialTheme.typography.titleMedium,
                 fontSize = NameSize,
                 lineHeight = NameLineHeight,
@@ -741,6 +950,18 @@ private fun PoiMenuText(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        // In the yellow of its marker's border. The editor says more about it.
+        if (untouched != null) {
+            Text(
+                untouchedText(untouched),
+                style = MaterialTheme.typography.labelLarge,
+                color = NoticeText,
+                modifier = Modifier
+                    .padding(top = 4.dp)
+                    .background(NoticeBackground, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+        }
         if (poi.conflicts.isNotEmpty()) {
             Text(
                 "Someone else changed this too. Tap to choose.",
@@ -752,14 +973,18 @@ private fun PoiMenuText(
     }
 }
 
-/** The buttons of the quick menu: check/checked, and AI scan when [onAi] is given. The card itself opens the editor. */
+/**
+ * The buttons of the preview: check/checked, the way to the editor for whoever does not find the
+ * handle, and AI scan when [onAi] is given.
+ */
 @Composable
-private fun PoiMenuButtons(
+private fun PoiPreviewButtons(
     disused: Boolean,
     needsCheck: Boolean,
     canToggle: Boolean,
     enabled: Boolean,
     onCheck: () -> Unit,
+    onMore: () -> Unit,
     onAi: (() -> Unit)?,
     modifier: Modifier,
 ) {
@@ -786,6 +1011,15 @@ private fun PoiMenuButtons(
                     modifier = Modifier.padding(start = 6.dp),
                 )
             }
+        }
+        OutlinedButton(
+            onClick = onMore,
+            modifier = Modifier.heightIn(min = MenuButtonHeight),
+            enabled = enabled,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+            Text("Edit", Modifier.padding(start = 4.dp), maxLines = 1)
         }
         if (onAi != null) OutlinedButton(
             onClick = onAi,

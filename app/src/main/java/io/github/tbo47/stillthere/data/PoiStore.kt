@@ -179,16 +179,26 @@ class PoiStore(context: Context) : SQLiteOpenHelper(context, "stillthere.db", nu
     // ---- reading ---------------------------------------------------------------------------
 
     /**
-     * All stored objects inside the box, each with its pending edit if there is one. An object
-     * the user moved is found by both its positions; the caller decides which one counts.
+     * The stored objects inside the box, each with its pending edit if there is one, but no more
+     * than [limit]: those nearest to the position, as the server has them, so that a map which
+     * cannot show them all shows what is around its middle. An object the user moved is found
+     * by both its positions; the caller decides which one counts.
      */
-    fun poisIn(bbox: BBox): List<Poi> {
-        val box = arrayOf(bbox.south.toString(), bbox.north.toString(), bbox.west.toString(), bbox.east.toString())
+    fun nearestIn(bbox: BBox, lat: Double, lon: Double, limit: Int): List<Poi> {
+        // The numbers are written into the statement: handed over as arguments they would be
+        // texts, and a text does not take part in a calculation the way a number does.
+        fun inBox(table: String) =
+            "${table}lat >= ${bbox.south} AND ${table}lat <= ${bbox.north} " +
+                "AND ${table}lon >= ${bbox.west} AND ${table}lon <= ${bbox.east}"
+        // The order of Geo.nearness: a degree of longitude is shorter than one of latitude by
+        // this factor (squared here).
+        val squeeze = Math.cos(Math.toRadians(lat)).let { it * it }
         return readableDatabase.rawQuery(
             // The second half goes through the few pending edits, so the index on poi.lat still serves.
-            "$SELECT_POI WHERE (p.lat >= ? AND p.lat <= ? AND p.lon >= ? AND p.lon <= ?) " +
-                "OR p.key IN (SELECT key FROM edit WHERE lat >= ? AND lat <= ? AND lon >= ? AND lon <= ?)",
-            box + box,
+            "$SELECT_POI WHERE (${inBox("p.")}) OR p.key IN (SELECT key FROM edit WHERE ${inBox("")}) " +
+                "ORDER BY (p.lat - ($lat)) * (p.lat - ($lat)) + (p.lon - ($lon)) * (p.lon - ($lon)) * $squeeze " +
+                "LIMIT $limit",
+            null,
         ).use { it.readPois() }
     }
 

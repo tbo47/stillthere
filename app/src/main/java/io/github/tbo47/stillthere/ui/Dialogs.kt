@@ -258,6 +258,7 @@ fun MenuDialog(
         AiSettingsDialog(
             current = aiPrefs,
             firstUse = false,
+            checkKey = viewModel::checkClaudeKey,
             onSave = { method, key ->
                 viewModel.saveAiSettings(method, key)
                 showAiSettings = false
@@ -318,7 +319,7 @@ fun MenuDialog(
                 Spacer(Modifier.height(16.dp))
                 Text("Cell towers and Wi-Fi", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Recording cell towers and Wi-Fi networks along the way, for BeaconDB and OpenCelliD.",
+                    surveyMenuLine(),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -344,8 +345,9 @@ fun MenuDialog(
                     "Version ${BuildConfig.VERSION_NAME}" +
                         (if (BuildConfig.OSM_SERVER == "dev") " · OSM sandbox server" else "") +
                         "\n\nMap data © OpenStreetMap contributors (ODbL). " +
-                        "Street map by OpenFreeMap © OpenMapTiles, in the OSM Bright style (BSD-3-Clause, design CC BY 4.0). " +
+                        "Street map by OpenFreeMap © OpenMapTiles, in the OSM Bright style, changed for this app (BSD-3-Clause, design CC BY 4.0). " +
                         "Aerial imagery © Esri and its data providers. " +
+                        "POI icons from CoMaps (Apache-2.0; © My.com B.V., Organic Maps contributors, CoMaps contributors), redrawn for this app's markers. " +
                         "Brand suggestions from the name-suggestion-index (BSD-3-Clause), " +
                         "country borders from country-coder (ISC). Map rendering by MapLibre Native (BSD-2-Clause). " +
                         "QR codes read with ZXing (Apache-2.0).",

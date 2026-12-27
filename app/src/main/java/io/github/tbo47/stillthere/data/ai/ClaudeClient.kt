@@ -24,6 +24,18 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 
+/** What Anthropic says about an API key; see [ClaudeClient.checkKey]. */
+enum class KeyCheck {
+    /** The key is accepted. */
+    ACCEPTED,
+
+    /** The key is refused, or cannot be a key at all. */
+    REFUSED,
+
+    /** No answer, or one that says nothing about the key: no connection, a server error. */
+    UNKNOWN,
+}
+
 /**
  * Calls Anthropic's Messages API with [MODEL] to extract OpenStreetMap POI fields from a photo.
  */
@@ -37,6 +49,37 @@ class ClaudeClient(
         val jpegBase64 = withContext(Dispatchers.Default) { encodeJpegBase64(bitmap) }
         val bodyJson = buildRequestBody(jpegBase64)
         return executeRequest(key, bodyJson)
+    }
+
+    /**
+     * Asks Anthropic whether it accepts [apiKey], with a request that costs nothing: the first
+     * entry of the list of models. It does not tell whether the account has credit left; only a
+     * photo that is sent shows that.
+     */
+    suspend fun checkKey(apiKey: String): KeyCheck {
+        val key = apiKey.trim()
+        // Keys are printable ASCII. Anything else was not copied from the console, and could not
+        // be sent in a header either.
+        if (key.isEmpty() || key.any { it <= ' ' || it > '~' }) return KeyCheck.REFUSED
+        return withContext(Dispatchers.IO) {
+            val request = Request.Builder()
+                .url("$baseUrl/v1/models?limit=1")
+                .header("x-api-key", key)
+                .header("anthropic-version", ANTHROPIC_VERSION)
+                .get()
+                .build()
+            try {
+                http.newCall(request).execute().use { response ->
+                    when {
+                        response.isSuccessful -> KeyCheck.ACCEPTED
+                        response.code == 401 || response.code == 403 -> KeyCheck.REFUSED
+                        else -> KeyCheck.UNKNOWN
+                    }
+                }
+            } catch (_: IOException) {
+                KeyCheck.UNKNOWN
+            }
+        }
     }
 
     internal suspend fun executeRequest(apiKey: String, bodyJson: String): ExtractedPoi =
@@ -150,6 +193,9 @@ class ClaudeClient(
     companion object {
         const val MODEL = "claude-opus-5-5"
         const val DEFAULT_BASE_URL = "https://api.anthropic.com"
+
+        /** Where a key is made: the "API keys" page of the Claude Console, behind its login. */
+        const val KEYS_PAGE = "https://platform.claude.com/keys/api-keys"
         const val ANTHROPIC_VERSION = "2023-06-01"
         private const val MAX_IMAGE_EDGE = 1568
         private const val JPEG_QUALITY = 85

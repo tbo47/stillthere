@@ -12,9 +12,8 @@ import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
@@ -42,8 +41,7 @@ import io.github.tbo47.stillthere.ui.AiReviewDialog
 import io.github.tbo47.stillthere.ui.AiScanUiState
 import io.github.tbo47.stillthere.ui.AiSettingsDialog
 import io.github.tbo47.stillthere.ui.ConflictDialog
-import io.github.tbo47.stillthere.ui.EditorScreen
-import io.github.tbo47.stillthere.ui.EditorSession
+import io.github.tbo47.stillthere.ui.EditorOverlays
 import io.github.tbo47.stillthere.ui.GpsGateDialog
 import io.github.tbo47.stillthere.ui.MainScreen
 import io.github.tbo47.stillthere.ui.MainViewModel
@@ -74,6 +72,18 @@ class MainActivity : ComponentActivity() {
                 App(viewModel, webBase)
             }
         }
+    }
+
+    /** Also when the app comes back from another app or the phone is unlocked: the map then goes to the device. */
+    override fun onStart() {
+        super.onStart()
+        viewModel.onBackOnScreen()
+    }
+
+    /** Another app, the home screen or the lock screen. Not a turn of the phone, after which the screen is rebuilt at once. */
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) viewModel.onLeftScreen()
     }
 
     /** The browser returning from the OpenStreetMap login page (`stillthere://oauth?...`). */
@@ -125,8 +135,13 @@ private fun App(viewModel: MainViewModel, webBase: String) {
     // The GPS runs only while the app is on screen.
     LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.startLocation() }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.stopLocation() }
-    // The survey, also only while the app is on screen: started here, and here its two questions are asked.
-    SurveyHost(active = gpsGate.need == null)
+    // The survey, also only while the app is on screen: started here, and here its invitation and
+    // its suggestion are made. Never at the first start, and not on top of something the user is doing.
+    SurveyHost(
+        active = gpsGate.need == null,
+        mayAsk = !showUpload && !showMenu && viewModel.editor == null && viewModel.placement == null &&
+            viewModel.choosingTypeAt == null && viewModel.aiScan == null && viewModel.decision == null,
+    )
     // In the APK from GitHub only: says when there is a newer release to download there.
     UpdateHost(active = gpsGate.need == null)
 
@@ -145,45 +160,23 @@ private fun App(viewModel: MainViewModel, webBase: String) {
             MainScreen(
                 state = state,
                 viewModel = viewModel,
-                onOpenUpload = { showUpload = true },
+                webBase = webBase,
+                // Reachable beside the open editor on a wide screen: what is in it is not uploaded.
+                onOpenUpload = { if (viewModel.closeEditorOrAsk()) showUpload = true },
                 onOpenMenu = { showMenu = true },
                 snackbar = { SnackbarHost(snackbar) },
-                modifier = Modifier.padding(padding),
+                // The room for the system's bars is taken here, once: the editor, which the main
+                // screen shows in its sheet, would otherwise leave it free a second time.
+                modifier = Modifier.padding(padding).consumeWindowInsets(padding),
             )
         }
 
-        // The editor slides over the main screen, which stays alive underneath: the map keeps
-        // its tiles and position, so coming back is instant.
-        val session = viewModel.editor
-        var lastSession by remember { mutableStateOf<EditorSession?>(null) }
-        if (session != null) {
-            lastSession = session
-        }
-        AnimatedVisibility(
-            // Out of the way while its POI gets a new position on the map.
-            visible = session != null && viewModel.placement == null,
-            enter = slideInVertically { it / 6 } + fadeIn(),
-            exit = slideOutVertically { it / 6 } + fadeOut(),
-        ) {
-            // lastSession keeps the content drawn while it animates out.
-            lastSession?.let {
-                EditorScreen(
-                    session = it,
-                    today = state.today,
-                    freshFor = state.freshFor,
-                    webBase = webBase,
-                    onSave = viewModel::saveEditor,
-                    onDelete = viewModel::deleteEditorPoi,
-                    onMove = viewModel::startMoving,
-                    onScanned = viewModel::qrScanned,
-                    onSkipLinkCheck = viewModel::skipLinkCheck,
-                    onClose = viewModel::closeEditor,
-                    onAi = if (aiPrefs.showButton) viewModel::startAiScanInEditor else null,
-                )
-            }
+        // What the editor shows over the whole screen, sheet and system bars included. Not while
+        // its POI gets a new position on the map.
+        viewModel.editor?.takeIf { viewModel.placement == null }?.let { session ->
+            EditorOverlays(session, onScanned = viewModel::qrScanned)
         }
 
-        // Declared after the editor, so that it wins while the editor is still sliding away.
         BackHandler(enabled = viewModel.placement != null, onBack = viewModel::cancelPlacement)
 
         // "What is it?" for a POI that is being added, over the map and its pin.
@@ -219,6 +212,7 @@ private fun AiScanHost(viewModel: MainViewModel) {
         is AiScanUiState.Setup -> AiSettingsDialog(
             current = aiPrefs,
             firstUse = true,
+            checkKey = viewModel::checkClaudeKey,
             onSave = viewModel::saveAiSettings,
             onDismiss = viewModel::cancelAiScan,
         )

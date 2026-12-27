@@ -14,41 +14,58 @@ import kotlinx.coroutines.flow.StateFlow
  * @property cells                 record cell towers
  * @property wifiOnly              send scans only while the phone is on Wi-Fi
  * @property token                 the user's OpenCelliD access token, empty when there is none
- * @property introSeen             the explanation of the survey was shown and answered
  * @property useDays               on how many days the app was used
+ * @property decidedDay            what [useDays] counted when the user last said what is to be
+ *                                 recorded, by answering the invitation or with a switch of the
+ *                                 settings; 0 when they never did
  * @property throttleHintDay       what [useDays] counted when the suggestion about Android's Wi-Fi
  *                                 scan limit was last shown; 0 when it never was
  * @property sent                  how many scans the databases have taken so far
  *
- * Recording is on by default: BeaconDB needs no account and no token. The explanation shown once
- * asks for it, with a switch that is on to begin with; until it is answered nothing runs.
+ * Recording is off by default, and nothing about it is asked when the app is first started. It
+ * is switched on in the settings, or by a yes to the invitation that somebody who uses the app
+ * often gets every now and then.
  */
 data class SurveyPrefs(
     val paused: Boolean = false,
-    val wifi: Boolean = true,
-    val cells: Boolean = true,
+    val wifi: Boolean = false,
+    val cells: Boolean = false,
     val wifiOnly: Boolean = false,
     val token: String = "",
-    val introSeen: Boolean = false,
     val useDays: UseDays = UseDays(),
+    val decidedDay: Int = 0,
     val throttleHintDay: Int = 0,
     val sent: Long = 0,
 ) {
     /** Something is to be recorded, now or after a pause. */
     val wanted: Boolean get() = wifi || cells
 
-    /** Recording goes on whenever the app is on screen: asked for, wanted and not paused. */
-    val recording: Boolean get() = introSeen && wanted && !paused
+    /** Recording goes on whenever the app is on screen: wanted and not paused. */
+    val recording: Boolean get() = wanted && !paused
 
     /**
-     * The question of the explanation was answered. A no switches both kinds of recording off. A
-     * yes keeps a choice made earlier in the settings (only cell towers, say), and switches both
-     * on when neither was.
+     * The user has just said what is to be recorded. The invitation and the suggestion about
+     * Android's scan limit count their days from here.
      */
-    fun introAnswered(send: Boolean): SurveyPrefs = when {
-        !send -> copy(introSeen = true, wifi = false, cells = false)
-        wanted -> copy(introSeen = true)
-        else -> copy(introSeen = true, wifi = true, cells = true)
+    fun decided(): SurveyPrefs = copy(decidedDay = useDays.count.coerceAtLeast(1))
+
+    /** The invitation was answered. A yes switches both kinds of recording on. */
+    fun invited(accept: Boolean): SurveyPrefs =
+        (if (accept) copy(wifi = true, cells = true) else this).decided()
+
+    /**
+     * What an installation keeps from a version (up to 0.3) that put the question when the app was
+     * first started, with recording on unless the user said no.
+     *
+     * @param answered that question was answered
+     */
+    fun afterQuestionAtFirstStart(answered: Boolean): SurveyPrefs = when {
+        // Never said yes: nothing is recorded, and the invitation comes like for anybody else.
+        !answered -> copy(wifi = false, cells = false)
+        // Said yes: it goes on.
+        wanted -> this
+        // Said no: the invitation waits as if it had just been answered.
+        else -> decided()
     }
 }
 
@@ -65,32 +82,44 @@ class SurveySettings(context: Context) {
     fun update(change: (SurveyPrefs) -> SurveyPrefs) {
         val next = change(_state.value)
         if (next == _state.value) return
+        write(next)
+        _state.value = next
+    }
+
+    private fun write(next: SurveyPrefs) {
         prefs.edit {
             putBoolean(PAUSED, next.paused)
             putBoolean(WIFI, next.wifi)
             putBoolean(CELLS, next.cells)
             putBoolean(WIFI_ONLY, next.wifiOnly)
             putString(TOKEN, next.token)
-            putBoolean(INTRO_SEEN, next.introSeen)
             putInt(USE_DAYS, next.useDays.count)
             putString(LAST_USE_DAY, next.useDays.lastDay)
+            putInt(DECIDED_DAY, next.decidedDay)
             putInt(THROTTLE_HINT_DAY, next.throttleHintDay)
             putLong(SENT, next.sent)
+            remove(INTRO_SEEN)
         }
-        _state.value = next
     }
 
-    private fun read() = SurveyPrefs(
-        paused = prefs.getBoolean(PAUSED, false),
-        wifi = prefs.getBoolean(WIFI, true),
-        cells = prefs.getBoolean(CELLS, true),
-        wifiOnly = prefs.getBoolean(WIFI_ONLY, false),
-        token = prefs.getString(TOKEN, "").orEmpty(),
-        introSeen = prefs.getBoolean(INTRO_SEEN, false),
-        useDays = UseDays(prefs.getInt(USE_DAYS, 0), prefs.getString(LAST_USE_DAY, null)),
-        throttleHintDay = prefs.getInt(THROTTLE_HINT_DAY, 0),
-        sent = prefs.getLong(SENT, 0),
-    )
+    private fun read(): SurveyPrefs {
+        val stored = SurveyPrefs(
+            paused = prefs.getBoolean(PAUSED, false),
+            wifi = prefs.getBoolean(WIFI, false),
+            cells = prefs.getBoolean(CELLS, false),
+            wifiOnly = prefs.getBoolean(WIFI_ONLY, false),
+            token = prefs.getString(TOKEN, "").orEmpty(),
+            useDays = UseDays(prefs.getInt(USE_DAYS, 0), prefs.getString(LAST_USE_DAY, null)),
+            decidedDay = prefs.getInt(DECIDED_DAY, 0),
+            throttleHintDay = prefs.getInt(THROTTLE_HINT_DAY, 0),
+            sent = prefs.getLong(SENT, 0),
+        )
+        // Only a version that asked at the first start has written this key.
+        if (!prefs.contains(INTRO_SEEN)) return stored
+        val kept = stored.afterQuestionAtFirstStart(answered = prefs.getBoolean(INTRO_SEEN, false))
+        write(kept)
+        return kept
+    }
 
     private companion object {
         const val PAUSED = "paused"
@@ -98,10 +127,13 @@ class SurveySettings(context: Context) {
         const val CELLS = "cells"
         const val WIFI_ONLY = "wifi_only"
         const val TOKEN = "opencellid_token"
-        const val INTRO_SEEN = "intro_seen"
         const val USE_DAYS = "use_days"
         const val LAST_USE_DAY = "last_use_day"
+        const val DECIDED_DAY = "decided_day"
         const val THROTTLE_HINT_DAY = "throttle_hint_day"
         const val SENT = "sent"
+
+        /** Written up to version 0.3, whose question at the first start it recorded; see [read]. */
+        const val INTRO_SEEN = "intro_seen"
     }
 }

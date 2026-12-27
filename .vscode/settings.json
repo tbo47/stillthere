@@ -1,0 +1,10 @@
+{
+    "files.autoSave": "afterDelay",
+    "files.autoSaveDelay": 1000,
+    "editor.formatOnSave": true,
+    "editor.tabSize": 4,
+    "editor.rulers": [120],
+    "workbench.colorCustomizations": {
+        "tab.activeBorder": "#ff0000"
+    }
+}

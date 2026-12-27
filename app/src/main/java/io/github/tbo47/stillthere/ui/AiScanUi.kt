@@ -2,6 +2,7 @@ package io.github.tbo47.stillthere.ui
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -14,6 +15,7 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
@@ -48,6 +50,7 @@ import androidx.compose.material3.FilledIconToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -59,12 +62,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -80,20 +86,29 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.tbo47.stillthere.R
 import io.github.tbo47.stillthere.core.ai.ExtractedPoi
 import io.github.tbo47.stillthere.core.hours.OpeningHours
-import io.github.tbo47.stillthere.core.hours.WeekdayRule
+import io.github.tbo47.stillthere.core.hours.TimedRule
 import io.github.tbo47.stillthere.data.ai.AiMethod
 import io.github.tbo47.stillthere.data.ai.AiPrefs
 import io.github.tbo47.stillthere.data.ai.ClaudeClient
+import io.github.tbo47.stillthere.data.ai.KeyCheck
+import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
 
 /**
  * First-use and settings dialog letting the user choose between on-device Gemini Nano,
- * OCR + AI parsing, or Claude (`claude-opus-5-5`) with an API key.
+ * OCR + AI parsing, or Claude with an API key of their own.
+ *
+ * For Claude the dialog leads to the page where a key is made, takes the key from the
+ * clipboard, and asks Anthropic whether it accepts the key before [onSave] is called: a key
+ * that is refused stays in the field with a line that says so.
+ *
+ * @param checkKey what Anthropic says about a key; see [ClaudeClient.checkKey]
  */
 @Composable
 fun AiSettingsDialog(
     current: AiPrefs,
     firstUse: Boolean,
+    checkKey: suspend (String) -> KeyCheck,
     onSave: (AiMethod, String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -101,7 +116,16 @@ fun AiSettingsDialog(
     var apiKey by remember(current) { mutableStateOf(current.claudeApiKey) }
     var showKey by remember { mutableStateOf(false) }
 
-    val canSave = selected != AiMethod.CLAUDE || apiKey.isNotBlank()
+    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    // Ends with the dialog: a key still being checked when it is closed is not stored.
+    val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
+    // The key Anthropic turned down; the line about it goes as soon as the field holds another.
+    var refusedKey by remember { mutableStateOf<String?>(null) }
+    val refused = selected == AiMethod.CLAUDE && refusedKey == apiKey.trim()
+
+    val canSave = !checking && (selected != AiMethod.CLAUDE || apiKey.isNotBlank())
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -144,12 +168,32 @@ fun AiSettingsDialog(
                 }
 
                 if (selected == AiMethod.CLAUDE) {
+                    Text(
+                        "The key comes from the Claude Console, an account of its own that is billed per photo. " +
+                            "A subscription in the Claude app does not cover it.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { context.openInBrowserTab(ClaudeClient.KEYS_PAGE) }) { Text("Get a key") }
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    val copied = clipboard.getClipEntry()?.clipData
+                                        ?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)
+                                        ?.toString()?.trim().orEmpty()
+                                    if (copied.isNotEmpty()) apiKey = copied
+                                }
+                            },
+                        ) { Text("Paste") }
+                    }
                     OutlinedTextField(
                         value = apiKey,
                         onValueChange = { apiKey = it },
                         label = { Text("Anthropic API key") },
                         placeholder = { Text("sk-ant-...") },
                         singleLine = true,
+                        isError = refused,
                         visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
                             TextButton(onClick = { showKey = !showKey }) {
@@ -157,7 +201,10 @@ fun AiSettingsDialog(
                             }
                         },
                         supportingText = {
-                            Text("Uses ${ClaudeClient.MODEL}. Stored only on this device.")
+                            Text(
+                                if (refused) "Claude does not accept this key. Check that all of it was copied."
+                                else "Uses ${ClaudeClient.MODEL}. Stored only on this device."
+                            )
                         },
                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                     )
@@ -166,16 +213,44 @@ fun AiSettingsDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSave(selected, apiKey.trim()) },
+                onClick = {
+                    val key = apiKey.trim()
+                    if (selected != AiMethod.CLAUDE) {
+                        onSave(selected, key)
+                    } else {
+                        checking = true
+                        scope.launch {
+                            val answer = checkKey(key)
+                            checking = false
+                            // Without an answer the key is taken as it is: the first photo will tell.
+                            if (answer == KeyCheck.REFUSED) refusedKey = key else onSave(selected, key)
+                        }
+                    }
+                },
                 enabled = canSave,
             ) {
-                Text(if (firstUse) "Continue" else "Save")
+                Text(
+                    when {
+                        checking -> "Checking the key…"
+                        firstUse -> "Continue"
+                        else -> "Save"
+                    }
+                )
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
+}
+
+/** In a tab of the browser that lies over the app: Back leads to where the user was. */
+private fun Context.openInBrowserTab(url: String) {
+    try {
+        CustomTabsIntent.Builder().build().launchUrl(this, Uri.parse(url))
+    } catch (_: ActivityNotFoundException) {
+        // No browser on this phone.
+    }
 }
 
 /**
@@ -447,7 +522,7 @@ fun AiReviewDialog(
         if (hours.isBlank()) emptyList() else OpeningHours.parse(hours)
     }
     // Every rule, not just one: "Mo-Fr 09:00-18:00; 18h-22h le week-end" is not a clean value.
-    val hasStructuredHours = parsedHoursRules.isNotEmpty() && parsedHoursRules.all { it is WeekdayRule }
+    val hasStructuredHours = parsedHoursRules.isNotEmpty() && parsedHoursRules.all { it is TimedRule }
 
     val selectedName = name.trim().takeIf { useName && it.isNotEmpty() }
     val selectedWebsite = website.trim().takeIf { useWebsite && it.isNotEmpty() }
@@ -548,10 +623,13 @@ private fun ExtractedFieldRow(
     onValueChange: (String) -> Unit,
     supportingText: String? = null,
 ) {
+    val focusManager = LocalFocusManager.current
     Row(verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
         Checkbox(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            // Ticking is not typing: the field that was being typed in is left, which takes the
+            // keyboard away. A tap on a field brings it back.
+            onCheckedChange = { focusManager.clearFocus(); onCheckedChange(it) },
             modifier = Modifier.padding(top = 6.dp),
         )
         OutlinedTextField(

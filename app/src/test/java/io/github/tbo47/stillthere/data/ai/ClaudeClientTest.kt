@@ -68,6 +68,50 @@ class ClaudeClientTest {
     }
 
     @Test
+    fun aKeyIsCheckedWithARequestThatCostsNothing() = runTest {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"data":[{"id":"claude-opus-5-5","type":"model"}],"has_more":true}"""))
+
+        assertEquals(KeyCheck.ACCEPTED, client.checkKey("  sk-ant-test-key\n"))
+
+        val recorded = server.takeRequest()
+        assertEquals("GET", recorded.method)
+        assertEquals("/v1/models?limit=1", recorded.path)
+        assertEquals("the key without what was copied around it", "sk-ant-test-key", recorded.getHeader("x-api-key"))
+        assertEquals(ClaudeClient.ANTHROPIC_VERSION, recorded.getHeader("anthropic-version"))
+    }
+
+    @Test
+    fun aRefusedKeyIsToldApartFromNoAnswer() = runTest {
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":{"type":"authentication_error","message":"invalid x-api-key"}}"""))
+        assertEquals(KeyCheck.REFUSED, client.checkKey("sk-ant-wrong"))
+
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":{"type":"permission_error","message":"no"}}"""))
+        assertEquals(KeyCheck.REFUSED, client.checkKey("sk-ant-wrong"))
+
+        server.enqueue(MockResponse().setResponseCode(529).setBody("""{"error":{"type":"overloaded_error","message":"Overloaded"}}"""))
+        assertEquals("a server in trouble says nothing about the key", KeyCheck.UNKNOWN, client.checkKey("sk-ant-test-key"))
+
+        server.enqueue(MockResponse().setResponseCode(429))
+        assertEquals(KeyCheck.UNKNOWN, client.checkKey("sk-ant-test-key"))
+    }
+
+    @Test
+    fun withoutAConnectionTheKeyIsNotJudged() = runTest {
+        server.shutdown()
+        assertEquals(KeyCheck.UNKNOWN, client.checkKey("sk-ant-test-key"))
+    }
+
+    @Test
+    fun whatCannotBeAKeyIsNotSent() = runTest {
+        assertEquals(KeyCheck.REFUSED, client.checkKey(""))
+        assertEquals(KeyCheck.REFUSED, client.checkKey("   "))
+        assertEquals("two lines were copied", KeyCheck.REFUSED, client.checkKey("sk-ant-one\nsk-ant-two"))
+        assertEquals("a sentence", KeyCheck.REFUSED, client.checkKey("my key is sk-ant-test"))
+        assertEquals("letters no key has", KeyCheck.REFUSED, client.checkKey("sk-ant-clé"))
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
     fun surfacesApiErrorMessageOnUnauthorized() = runTest {
         server.enqueue(
             MockResponse()

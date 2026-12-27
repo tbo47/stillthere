@@ -224,6 +224,27 @@ class PoiRulesTest {
     }
 
     @Test
+    fun theMapWritesTheTitleAndCutsALongOne() {
+        assertEquals("Dupont", PoiLabel.onMap(mapOf("shop" to "bakery", "name" to "Dupont")))
+        assertEquals("ATM", PoiLabel.onMap(mapOf("amenity" to "atm")))
+        val forty = "Boulangerie Pâtisserie du Marché Couvert"
+        assertEquals(40, forty.length)
+        assertEquals(forty, PoiLabel.onMap(mapOf("shop" to "bakery", "name" to forty)))
+        // 39 characters and "…"; the space the cut leaves at the end goes too.
+        assertEquals(
+            "Boulangerie Pâtisserie du Marché Couver…",
+            PoiLabel.onMap(mapOf("shop" to "bakery", "name" to forty + "te")),
+        )
+        assertEquals(
+            "Association des Commerçants du Quartier…",
+            PoiLabel.onMap(mapOf("office" to "association", "name" to "Association des Commerçants du Quartier de la Gare")),
+        )
+        // Counted in characters, not in the two halves some of them are stored as.
+        val faces = "😀".repeat(41)
+        assertEquals("😀".repeat(39) + "…", PoiLabel.onMap(mapOf("shop" to "gift", "name" to faces)))
+    }
+
+    @Test
     fun someTagsHaveTheirOwnWording() {
         // The value with the key after it would read wrong for these.
         assertEquals("Bakery", PoiLabel.type(mapOf("shop" to "bakery")))

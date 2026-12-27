@@ -32,10 +32,10 @@ import io.github.tbo47.stillthere.core.osm.PoiLabel
 import io.github.tbo47.stillthere.core.osm.TagDiff
 import io.github.tbo47.stillthere.data.AreaStatus
 import io.github.tbo47.stillthere.data.GpsNeed
-import io.github.tbo47.stillthere.data.NearbyPoi
 import io.github.tbo47.stillthere.data.OsmApiException
 import io.github.tbo47.stillthere.data.ai.AiMethod
 import io.github.tbo47.stillthere.data.ai.AiPrefs
+import io.github.tbo47.stillthere.data.ai.KeyCheck
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -112,12 +112,26 @@ data class MainUiState(
     val gps: LatLon? = null,
     /** True while the map follows the device; false once the user has dragged it away. */
     val tracking: Boolean = true,
-    /** The point the list is built around: the device position when tracking, else the map centre. */
+    /**
+     * The point the status line is about, and where data is fetched for: the device position
+     * when tracking, else the map centre.
+     */
     val center: LatLon? = null,
-    /** The POIs on the map, nearest first: index + 1 is the number on the marker. */
-    val pois: List<NearbyPoi> = emptyList(),
-    /** The key of the POI whose quick menu is open: the user tapped its marker, or put it under the cross. */
-    val selected: String? = null,
+    /**
+     * The POIs with a marker on the map: those of the part of it in view, and of some more
+     * around that. In no order that means anything.
+     */
+    val pois: List<Poi> = emptyList(),
+    /**
+     * There are more POIs in view than get a marker: the ones around the middle of the map have
+     * one, and the status line says to zoom in.
+     */
+    val more: Boolean = false,
+    /**
+     * The POI the user tapped on the map: it stands under the pin, and the sheet at the foot of
+     * the map is about it. It stays the one until the user puts it away, wherever the map goes.
+     */
+    val selected: Poi? = null,
     val areaStatus: AreaStatus? = null,
     /** A long-running operation to show at the foot of the map, e.g. "Downloading...". */
     val busy: String? = null,
@@ -127,8 +141,6 @@ data class MainUiState(
     /** When the pending edit that has waited longest was last changed (epoch ms), null without edits. */
     val oldestEditAt: Long? = null,
     val userName: String? = null,
-    /** The list centre is away from the device (or there is no fix): a wider radius is used. */
-    val far: Boolean = true,
     val today: LocalDate = LocalDate.now(),
     /** For how long after its last check a POI is shown as checked; the user's choice. */
     val freshFor: FreshFor = FreshFor.DEFAULT,
@@ -217,52 +229,20 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
         val before = _state.value
         _state.update { it.copy(gps = position) }
         if (!before.tracking) {
-            refresh() // "far" may have changed
+            if (before.gps == null) refresh() // with a fix, data may be fetched without being asked
             return
         }
-        // Rebuilding the list for every metre walked would make it jump around under the finger.
+        // Not for every metre walked: each time, the status line is worked out anew.
         val moved = before.center?.let { distance(it, position) } ?: Double.MAX_VALUE
         if (before.gps == null || moved > MIN_MOVE_M) setCenter(position)
     }
 
-    /** The user dragged or zoomed the map: stop following and list what is around its centre. */
-    fun onMapMovedByUser(center: LatLon, zoom: Double, shown: BBox) {
+    /** The user dragged or zoomed the map: stop following, the map is theirs now. */
+    fun onMapMovedByUser(center: LatLon, zoom: Double) {
         _state.update { it.copy(tracking = false) }
         app.prefs.edit { putFloat(PREF_ZOOM, zoom.toFloat()) }
         setCenter(center)
-        openNearestToCenter(center, shown)
     }
-
-    private var crossJob: Job? = null
-
-    /**
-     * The user let the map come to rest at [center]: the quick menu opens for the POI nearest to
-     * it among those with a marker on the part of the map that is [shown]. With no marker in sight
-     * nothing opens: a menu for a POI out of sight would only puzzle. Only after a moment, so that
-     * it can be seen to be the answer to that, and does not flash up between two swipes. Whatever
-     * the user does in the meantime calls it off.
-     */
-    private fun openNearestToCenter(center: LatLon, shown: BBox) {
-        crossJob?.cancel()
-        if (placement != null) return
-        crossJob = viewModelScope.launch {
-            delay(CROSS_DELAY_MS)
-            // Not from the list in the state, which may still be the one for the previous centre.
-            val target = repository.nearest(center.lat, center.lon, listRadius(center), MAX_POIS)
-                .firstOrNull { shown.contains(it.poi.position.lat, it.poi.position.lon) }
-                ?: return@launch
-            if (placement == null && editor == null) _state.update { it.copy(selected = target.poi.key) }
-        }
-    }
-
-    /** Whether [center] is away from the device (or there is no fix): POIs are listed further around it. */
-    private fun isFar(center: LatLon): Boolean {
-        val gps = _state.value.gps
-        return gps == null || distance(center, gps) > FAR_DISTANCE_M
-    }
-
-    /** How far around [center] POIs are listed. */
-    private fun listRadius(center: LatLon): Double = if (isFar(center)) FAR_RADIUS_M else NEAR_RADIUS_M
 
     /**
      * The "my location" button: follow the device again. While a position is being chosen the
@@ -274,10 +254,34 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
             if (gps != null) focusOn(gps, PLACING_ZOOM)
             return
         }
-        // The map slides away from the POI whose quick menu is open, as it does under a finger.
-        clearSelection()
         _state.update { it.copy(tracking = true) }
         gps?.let { setCenter(it) }
+    }
+
+    /** The app is off the screen: see [onBackOnScreen]. */
+    private var away = false
+
+    /**
+     * The app has left the screen: another app or the home screen is up, or the phone is locked.
+     * Not to be called when the screen is only rebuilt, as it is when the phone is turned.
+     */
+    fun onLeftScreen() {
+        away = true
+    }
+
+    /**
+     * The app is on screen. When it comes back – from another app, or with the phone unlocked –
+     * the map goes to where the device is and follows it again, as after a tap on "my location":
+     * whoever takes the phone out again wants to see where they are now, not the place the map
+     * was dragged to before. The position is the last one known until a new one comes, which
+     * the map then follows. The zoom, the selected POI and an open editor stay as they are.
+     *
+     * Not while a position is being chosen: the pin stays where it was put.
+     */
+    fun onBackOnScreen() {
+        if (!away) return
+        away = false
+        if (placement == null) enableTracking()
     }
 
     // ---- choosing a position on the map ----------------------------------------------------
@@ -331,16 +335,45 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
 
     fun onCameraMoving() = unsettle()
 
-    fun onCameraChanged(center: LatLon, zoom: Double) {
+    /** The map shows [shown] now, however it got there. */
+    fun onCameraChanged(center: LatLon, zoom: Double, shown: BBox) {
         camera = MapCamera(center, zoom)
+        see(shown)
+    }
+
+    /** The part of the world the map shows; null until it has told. */
+    private var shown: BBox? = null
+
+    /**
+     * The area [MainUiState.pois] holds all the POIs of; null when it does not hold them all (it
+     * holds the ones nearest to where the map was looking then), or nothing has been read yet.
+     */
+    private var listed: BBox? = null
+
+    private var listJob: Job? = null
+
+    /**
+     * The map shows another part of the world: the markers for it are read, unless the ones
+     * there are cover it, which they mostly do, as they are read for more than is in view. Not
+     * for every frame of a moving map: at most every [LIST_DELAY_MS].
+     */
+    private fun see(area: BBox) {
+        if (area == shown) return
+        shown = area
+        if (listed?.contains(area) == true || listJob?.isActive == true) return
+        listJob = viewModelScope.launch {
+            delay(LIST_DELAY_MS)
+            refresh()
+        }
     }
 
     /** The map came to rest after a gesture or an order. */
-    fun onCameraIdle(center: LatLon, zoom: Double) {
+    fun onCameraIdle(center: LatLon, zoom: Double, shown: BBox) {
         camera = MapCamera(center, zoom)
+        see(shown)
         settleJob?.cancel()
         cameraSettled = true
-        // The list centre normally only follows the user's own gestures. While a position is
+        // The centre normally only follows the user's own gestures. While a position is
         // chosen it follows the pin, so that the status line is about where the pin is.
         if (placement != null && _state.value.center?.let { distance(it, center) > 0.5 } != false) setCenter(center)
     }
@@ -350,12 +383,14 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
      * into place.
      */
     fun startAdding(at: LatLon? = null) {
-        if (editor != null || placement != null || _state.value.busy != null) return
+        if (placement != null || _state.value.busy != null) return
         val target = at ?: camera?.center ?: _state.value.center
         if (target == null) {
             say("Move the map to where the POI is first")
             return
         }
+        // On a wide screen the map and its buttons show beside the open editor.
+        if (!closeEditorOrAsk()) return
         clearSelection()
         _state.update { it.copy(tracking = false) }
         placement = Placement.Add
@@ -437,7 +472,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
         refresh()
     }
 
-    /** Re-reads the list and the status line for the current centre. */
+    /** Re-reads the markers for what the map shows, and the status line for the current centre. */
     fun refresh() {
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
@@ -450,11 +485,16 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
                 _state.update { it.copy(pendingEdits = pending, conflicts = conflicts, oldestEditAt = oldest, today = LocalDate.now()) }
                 return@launch
             }
-            val far = isFar(center)
-            val radius = if (far) FAR_RADIUS_M else NEAR_RADIUS_M
-            // The POI whose menu is open stays while it is in reach: walking a few metres must not
-            // take the menu away from under the finger because twelve others are nearer now.
-            val pois = repository.nearest(center.lat, center.lon, radius, MAX_POIS, keep = s.selected)
+            // More than is in view, so that a map dragged a little has its markers already. Before
+            // the map has told what it shows: what a phone shows of a street, and to spare.
+            val view = shown ?: Geo.boxAround(center.lat, center.lon, FIRST_RADIUS_M)
+            val area = view.grown(LIST_MARGIN)
+            val found = repository.inView(area, view, MAX_MARKERS)
+            listed = area.takeIf { found.all }
+            // The selected POI as it is now, also when the map has left it behind. One that is
+            // gone (removed, or no POI any more after a download) is not selected any longer.
+            val selectedKey = s.selected?.key
+            val selected = selectedKey?.let { key -> found.pois.firstOrNull { it.key == key } ?: repository.shownPoi(key) }
             val status = repository.areaStatus(center.lat, center.lon)
             // No data here, or old data: it is fetched without the user having to ask, see AutoDownload.
             val fetch = AutoDownload.wanted(
@@ -472,9 +512,10 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
             _state.update {
                 claimed = fetch && it.busy == null
                 it.copy(
-                    pois = pois, areaStatus = status, far = far, today = LocalDate.now(),
+                    pois = found.pois, more = found.more, areaStatus = status, today = LocalDate.now(),
                     pendingEdits = pending, conflicts = conflicts, oldestEditAt = oldest,
-                    selected = it.selected?.takeIf { key -> pois.any { nearby -> nearby.poi.key == key } },
+                    // Unless the user chose another one while this was read.
+                    selected = if (it.selected?.key == selectedKey) selected else it.selected,
                     busy = if (claimed) DOWNLOADING else it.busy,
                 )
             }
@@ -535,23 +576,42 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
         }
     }
 
-    /** A tap on a marker: opens the quick menu of that POI, in place of one that is open. */
+    /**
+     * A tap on a marker or on the name beside it: that POI is the selected one, in place of
+     * another. An editor that is open makes way first, see [closeEditorOrAsk].
+     */
     fun selectPoi(key: String) {
-        crossJob?.cancel()
-        _state.update { it.copy(selected = key) }
+        if (placement != null || !closeEditorOrAsk()) return
+        val poi = _state.value.pois.firstOrNull { it.key == key } ?: return
+        _state.update { it.copy(selected = poi) }
     }
 
     /**
-     * Closes the quick menu, or calls off the one about to open: anything the user does to the map
-     * but a tap on a marker, or the system's back.
+     * No POI is selected any more: a tap on the map beside all of them, the system's back, the
+     * preview pushed off the screen. An editor that is open makes way first.
      */
     fun clearSelection() {
-        crossJob?.cancel()
+        if (!closeEditorOrAsk()) return
         _state.update { it.copy(selected = null) }
     }
 
     /**
-     * "Still here" in the quick menu. Sets `check_date` to today; a second tap takes that back.
+     * Closes the editor for something else the user is after. With changes in it that would be
+     * lost it stays, and asks whether to discard them.
+     * @return whether the editor is out of the way
+     */
+    fun closeEditorOrAsk(): Boolean {
+        val session = editor ?: return true
+        if (session.isDirty) {
+            session.confirmDiscard = true
+            return false
+        }
+        leaveEditor()
+        return true
+    }
+
+    /**
+     * "Still here" in the preview. Sets `check_date` to today; a second tap takes that back.
      * A POI that was already checked recently on the server is left alone.
      */
     fun toggleCheck(poi: Poi) {
@@ -720,21 +780,30 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
      * person's version of a tag while another is waiting behind it.
      */
     fun openEditor(key: String) {
-        if (_state.value.uploading) return
+        // Asked for more than once when the sheet is pulled up: it is one editor all the same.
+        if (_state.value.uploading || editor != null || openingEditor) return
+        openingEditor = true
         viewModelScope.launch {
-            val poi = repository.poi(key) ?: return@launch
-            if (poi.conflicts.isNotEmpty()) {
-                decision = Decision(poi, thenEdit = true)
-                return@launch
+            val session = try {
+                val poi = repository.poi(key) ?: return@launch
+                if (poi.conflicts.isNotEmpty()) {
+                    decision = Decision(poi, thenEdit = true)
+                    return@launch
+                }
+                // Known before the editor shows, so that its cuisine suggestions do not rearrange.
+                val country = repository.countryAt(poi.position.lat, poi.position.lon)
+                if (_state.value.uploading) return@launch // started in the meantime
+                EditorSession(poi, country).also { editor = it }
+            } finally {
+                openingEditor = false
             }
-            // Known before the editor shows, so that its cuisine suggestions do not rearrange.
-            val country = repository.countryAt(poi.position.lat, poi.position.lon)
-            if (_state.value.uploading) return@launch // started in the meantime
-            val session = EditorSession(poi, country)
-            editor = session
-            session.nsi = repository.nsiAt(poi.position.lat, poi.position.lon)
+            session.nsi = repository.nsiAt(session.poi.position.lat, session.poi.position.lon)
         }
     }
+
+    /** The editor was asked for and is about to open: its POI is being read. */
+    var openingEditor: Boolean by mutableStateOf(false)
+        private set
 
     fun closeEditor() = leaveEditor()
 
@@ -838,6 +907,9 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
             aiScan = AiScanUiState.Camera(active.poiKey)
         }
     }
+
+    /** Asked by the AI settings before a Claude key is stored; see `ClaudeClient.checkKey`. */
+    suspend fun checkClaudeKey(apiKey: String): KeyCheck = aiExtractor.checkClaudeKey(apiKey)
 
     fun setShowAiButton(show: Boolean) {
         app.aiSettings.update { it.copy(showButton = show) }
@@ -994,23 +1066,28 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     }
 
     companion object {
-        /** How many POIs get a numbered marker. */
-        const val MAX_POIS = 12
+        /**
+         * How many POIs get a marker at most. Far more than a street has in view: it is reached
+         * by zooming out over a town, where the markers would cover each other anyway.
+         */
+        const val MAX_MARKERS = 400
 
-        /** Listing radius around the device, and the wider one used when browsing elsewhere. */
-        const val NEAR_RADIUS_M = 100.0
-        const val FAR_RADIUS_M = 250.0
+        /**
+         * The markers are read for this much more than the map shows, on each side, as a share of
+         * its width and height.
+         */
+        const val LIST_MARGIN = 0.5
 
-        /** Beyond this distance between list centre and device, the wider radius applies. */
-        const val FAR_DISTANCE_M = 150.0
+        /** While the map moves, the markers are read at most this often. */
+        const val LIST_DELAY_MS = 200L
 
-        /** While following the device, the list is rebuilt only after moving this far. */
+        /** Before the map has told what it shows, the markers are read this far around its centre. */
+        const val FIRST_RADIUS_M = 300.0
+
+        /** While following the device, the status line is worked out again only after moving this far. */
         const val MIN_MOVE_M = 5.0
 
         const val DEFAULT_ZOOM = 17.0
-
-        /** How long a POI lies still under the cross before its quick menu opens. */
-        const val CROSS_DELAY_MS = 250L
 
         private const val DOWNLOADING = "Downloading…"
         const val UPLOADING = "Uploading…"

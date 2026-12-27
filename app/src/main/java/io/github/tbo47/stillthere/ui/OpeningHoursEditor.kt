@@ -4,6 +4,8 @@ import android.text.format.DateFormat
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -39,12 +42,20 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import io.github.tbo47.stillthere.R
+import io.github.tbo47.stillthere.core.hours.DateOfYear
+import io.github.tbo47.stillthere.core.hours.DateRule
+import io.github.tbo47.stillthere.core.hours.HolidayDays
+import io.github.tbo47.stillthere.core.hours.NthWeekday
 import io.github.tbo47.stillthere.core.hours.OhRule
 import io.github.tbo47.stillthere.core.hours.OpeningHours
 import io.github.tbo47.stillthere.core.hours.RawRule
 import io.github.tbo47.stillthere.core.hours.TimeSpan
+import io.github.tbo47.stillthere.core.hours.TimedRule
 import io.github.tbo47.stillthere.core.hours.WeekdayRule
+import io.github.tbo47.stillthere.core.hours.YearDay
 import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.time.temporal.WeekFields
 import java.util.Locale
@@ -55,13 +66,14 @@ private sealed interface OhDialog {
     data class Days(val index: Int, val draft: WeekdayRule) : OhDialog
 
     /**
-     * Picking one time of range [spanIndex] of rule [index] (-1: the new rule [draft]).
+     * Picking one time of range [spanIndex] of rule [index] (-1: the new rule [draft], for some
+     * weekdays or for a day of the year).
      * When [creating], the range does not exist yet: the opening time is asked first, kept in
      * [pickedStart], and the closing time second.
      */
     data class Time(
         val index: Int,
-        val draft: WeekdayRule,
+        val draft: TimedRule,
         val spanIndex: Int,
         val isStart: Boolean,
         val creating: Boolean,
@@ -74,6 +86,9 @@ private sealed interface OhDialog {
  * its days and its time ranges, every one of which can be tapped to change it; a new rule is
  * entered through three dialogs in a row (working days, opening at, closing at).
  *
+ * The first dialog also offers [yearDays], the days of the year a notice on the door may be about
+ * (25 December); picking one leads to the same two time dialogs, for a rule about that day.
+ *
  * Rules the form cannot express are listed as plain text and kept untouched.
  */
 @Composable
@@ -81,6 +96,7 @@ fun OpeningHoursEditor(
     rules: List<OhRule>,
     onChange: (List<OhRule>) -> Unit,
     modifier: Modifier = Modifier,
+    yearDays: List<YearDay> = emptyList(),
 ) {
     var dialog by remember { mutableStateOf<OhDialog?>(null) }
 
@@ -90,14 +106,15 @@ fun OpeningHoursEditor(
     Column(modifier.fillMaxWidth()) {
         rules.forEachIndexed { index, rule ->
             when (rule) {
-                is WeekdayRule -> WeekdayRuleRow(
+                is TimedRule -> TimedRuleRow(
                     rule = rule,
-                    onEditDays = { dialog = OhDialog.Days(index, rule) },
+                    // Weekdays can be changed; a day of the year is deleted and entered again.
+                    onEditDays = (rule as? WeekdayRule)?.let { { dialog = OhDialog.Days(index, it) } },
                     onEditTime = { span, isStart -> dialog = OhDialog.Time(index, rule, span, isStart, creating = false) },
                     onAddSpan = { dialog = OhDialog.Time(index, rule, rule.spans.size, isStart = true, creating = true) },
                     onDeleteSpan = { span ->
                         if (rule.spans.size <= 1) remove(index)
-                        else replace(index, rule.copy(spans = rule.spans.filterIndexed { i, _ -> i != span }))
+                        else replace(index, rule.withTimes(rule.spans.filterIndexed { i, _ -> i != span }))
                     },
                     onDelete = { remove(index) },
                 )
@@ -120,6 +137,8 @@ fun OpeningHoursEditor(
         is OhDialog.Days -> DaysDialog(
             initial = d.draft,
             confirmLabel = if (d.index < 0) "Next" else "Save",
+            yearDays = if (d.index < 0) yearDays else emptyList(),
+            onYearDay = { day -> dialog = OhDialog.Time(-1, DateRule(day), spanIndex = 0, isStart = true, creating = true) },
             onDismiss = { dialog = null },
             onAlwaysOpen = {
                 if (d.index < 0) onChange(rules + OpeningHours.ALWAYS_OPEN) else replace(d.index, OpeningHours.ALWAYS_OPEN)
@@ -137,8 +156,11 @@ fun OpeningHoursEditor(
         )
         is OhDialog.Time -> key(d) {
             val existing = d.draft.spans.getOrNull(d.spanIndex)
+            val locale = Locale.getDefault()
             TimeDialog(
                 title = if (d.isStart) "Opening at" else "Closing at",
+                // What is entered for a date is not about this year only: say so before it is.
+                subtitle = (d.draft as? DateRule)?.let { "${yearDayLabel(it.day, locale)}, every year" },
                 initialMinutes = when {
                     existing != null -> if (d.isStart) existing.start else existing.end
                     d.isStart -> OpeningHours.DEFAULT_OPEN
@@ -148,7 +170,7 @@ fun OpeningHoursEditor(
                 // A whole new rule can also say "closed on these days" instead of giving times.
                 extraLabel = if (d.index < 0 && d.isStart) "Closed" else null,
                 onExtra = {
-                    onChange(rules + d.draft.copy(spans = emptyList(), closed = true))
+                    onChange(rules + d.draft.withTimes(emptyList(), closed = true))
                     dialog = null
                 },
                 onDismiss = { dialog = null },
@@ -157,7 +179,7 @@ fun OpeningHoursEditor(
                         d.creating && d.isStart -> dialog = d.copy(isStart = false, pickedStart = minutes)
                         d.creating -> {
                             val span = TimeSpan(d.pickedStart, OpeningHours.closingTime(minutes))
-                            val rule = d.draft.copy(spans = d.draft.spans + span, closed = false)
+                            val rule = d.draft.withTimes(d.draft.spans + span)
                             if (d.index < 0) onChange(rules + rule) else replace(d.index, rule)
                             dialog = null
                         }
@@ -166,7 +188,7 @@ fun OpeningHoursEditor(
                             spans[d.spanIndex] =
                                 if (d.isStart) spans[d.spanIndex].copy(start = minutes)
                                 else spans[d.spanIndex].copy(end = OpeningHours.closingTime(minutes))
-                            replace(d.index, d.draft.copy(spans = spans))
+                            replace(d.index, d.draft.withTimes(spans))
                             dialog = null
                         }
                     }
@@ -176,10 +198,11 @@ fun OpeningHoursEditor(
     }
 }
 
+/** [onEditDays] is null for a rule whose days cannot be changed: a day of the year. */
 @Composable
-private fun WeekdayRuleRow(
-    rule: WeekdayRule,
-    onEditDays: () -> Unit,
+private fun TimedRuleRow(
+    rule: TimedRule,
+    onEditDays: (() -> Unit)?,
     onEditTime: (span: Int, isStart: Boolean) -> Unit,
     onAddSpan: () -> Unit,
     onDeleteSpan: (Int) -> Unit,
@@ -192,11 +215,16 @@ private fun WeekdayRuleRow(
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 12.dp, end = 12.dp).size(20.dp),
         )
-        TappableText(
-            text = OpeningHours.formatDays(rule, separator = ", "),
-            onClick = onEditDays,
-            modifier = Modifier.width(96.dp).padding(top = 12.dp),
-        )
+        // As the tag has them: "Mo-Fr", "Dec 25".
+        val days = when (rule) {
+            is WeekdayRule -> OpeningHours.formatDays(rule, separator = ", ")
+            is DateRule -> OpeningHours.formatYearDay(rule.day)
+        }
+        if (onEditDays != null) {
+            TappableText(text = days, onClick = onEditDays, modifier = Modifier.width(96.dp).padding(top = 12.dp))
+        } else {
+            Text(days, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.width(96.dp).padding(top = 16.dp))
+        }
         Column(Modifier.weight(1f)) {
             if (rule.closed) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -260,11 +288,17 @@ private fun DeleteButton(description: String, onClick: () -> Unit) {
 /**
  * "Working days": a checkbox per weekday, starting with the locale's first day, and a shortcut
  * to "Open 24/7". Public holidays are not offered; a rule that already has `PH` keeps it.
+ *
+ * Under the weekdays, [yearDays] as chips: a tap on one leaves the weekdays as they were and
+ * goes on with a rule for that day alone ([onYearDay]).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DaysDialog(
     initial: WeekdayRule,
     confirmLabel: String,
+    yearDays: List<YearDay>,
+    onYearDay: (YearDay) -> Unit,
     onDismiss: () -> Unit,
     onAlwaysOpen: () -> Unit,
     onConfirm: (days: Set<Int>) -> Unit,
@@ -286,6 +320,19 @@ private fun DaysDialog(
                         days = if (checked) days + day else days - day
                     }
                 }
+                if (yearDays.isNotEmpty()) {
+                    HorizontalDivider(Modifier.padding(top = 8.dp, bottom = 12.dp))
+                    Text(
+                        "Or one day, every year:",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (day in yearDays) {
+                            AssistChip(onClick = { onYearDay(day) }, label = { Text(yearDayLabel(day, locale)) })
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
@@ -300,6 +347,17 @@ private fun DaysDialog(
             }
         },
     )
+}
+
+/** "25 December" or "December 25", as the device's language puts it; Thanksgiving by its name. */
+private fun yearDayLabel(day: YearDay, locale: Locale): String = when (day) {
+    HolidayDays.THANKSGIVING -> "Thanksgiving"
+    is DateOfYear -> {
+        val pattern = DateFormat.getBestDateTimePattern(locale, "MMMMd")
+        // 2000 was a leap year: 29 February has a date in it.
+        LocalDate.of(2000, day.month, day.day).format(DateTimeFormatter.ofPattern(pattern, locale))
+    }
+    is NthWeekday -> OpeningHours.formatYearDay(day)
 }
 
 @Composable
@@ -317,6 +375,7 @@ private fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Uni
 @Composable
 private fun TimeDialog(
     title: String,
+    subtitle: String?,
     initialMinutes: Int,
     confirmLabel: String,
     extraLabel: String?,
@@ -331,7 +390,18 @@ private fun TimeDialog(
     )
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        title = {
+            Column {
+                Text(title)
+                if (subtitle != null) {
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
                 TimePicker(state)

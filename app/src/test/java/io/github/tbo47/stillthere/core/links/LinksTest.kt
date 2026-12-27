@@ -69,8 +69,6 @@ class LinksTest {
     @Test
     fun aProfileOnASocialNetworkGetsItsOwnKey() {
         val expected = mapOf(
-            "https://www.instagram.com/le_troquet/?igshid=abc" to LinkChoice(LinkKind.INSTAGRAM, "https://www.instagram.com/le_troquet"),
-            "instagram.com/le.troquet" to LinkChoice(LinkKind.INSTAGRAM, "https://www.instagram.com/le.troquet"),
             "https://m.facebook.com/LeTroquet/" to LinkChoice(LinkKind.FACEBOOK, "https://www.facebook.com/LeTroquet"),
             "https://www.facebook.com/LeTroquet/menu" to LinkChoice(LinkKind.FACEBOOK, "https://www.facebook.com/LeTroquet"),
             "https://www.facebook.com/profile.php?id=100064" to LinkChoice(LinkKind.FACEBOOK, "https://www.facebook.com/profile.php?id=100064"),
@@ -82,13 +80,43 @@ class LinksTest {
             "https://www.youtube.com/channel/UC123/videos" to LinkChoice(LinkKind.YOUTUBE, "https://www.youtube.com/channel/UC123"),
             "https://www.linkedin.com/company/troquet/about/" to LinkChoice(LinkKind.LINKEDIN, "https://www.linkedin.com/company/troquet"),
             "https://t.me/troquet" to LinkChoice(LinkKind.TELEGRAM, "https://t.me/troquet"),
-            "https://wa.me/33612345678" to LinkChoice(LinkKind.WHATSAPP, "+33612345678"),
-            "https://api.whatsapp.com/send?phone=%2B33612345678&text=hi" to LinkChoice(LinkKind.WHATSAPP, "+33612345678"),
         )
         for ((text, choice) in expected) {
             val proposal = offer(text)
             assertEquals(text, listOf(choice), proposal.choices)
             assertEquals(text, choice.value, proposal.url)
+        }
+    }
+
+    @Test
+    fun anInstagramProfileIsStoredAsTheAccountName() {
+        // The second one is what Instagram's own "QR code" of a profile holds.
+        val expected = mapOf(
+            "https://www.instagram.com/le_troquet/?igshid=abc" to "le_troquet",
+            "https://www.instagram.com/LeTroquet?igsh=MWx5&utm_source=qr" to "LeTroquet",
+            "instagram.com/le.troquet" to "le.troquet",
+            "HTTPS://INSTAGRAM.COM/troquet/reels/" to "troquet",
+        )
+        for ((text, name) in expected) {
+            val proposal = offer(text)
+            assertEquals(text, listOf(LinkChoice(LinkKind.INSTAGRAM, name)), proposal.choices)
+            // What "Open in the browser" opens is still the profile.
+            assertEquals(text, "https://www.instagram.com/$name", proposal.url)
+            assertEquals(text, name, Links.apply(restaurant, proposal.choices.single())["contact:instagram"])
+        }
+        // Over an address that is there already, under the key the object uses.
+        val old = restaurant + ("instagram" to "https://www.instagram.com/le_troquet/")
+        val after = Links.apply(old, offer("https://www.instagram.com/le_troquet/").choices.single())
+        assertEquals("le_troquet", after["instagram"])
+        assertFalse("contact:instagram" in after)
+    }
+
+    @Test
+    fun aWhatsAppLinkIsStoredAsTheNumber() {
+        for (text in listOf("https://wa.me/33612345678", "https://api.whatsapp.com/send?phone=%2B33612345678&text=hi")) {
+            val proposal = offer(text)
+            assertEquals(text, listOf(LinkChoice(LinkKind.WHATSAPP, "+33612345678")), proposal.choices)
+            assertEquals(text, "https://wa.me/33612345678", proposal.url)
         }
     }
 
@@ -120,7 +148,8 @@ class LinksTest {
             listOf(short, "https://www.instagram.com/troquet/", "https://www.instagram.com/accounts/login/?next=%2Ftroquet%2F"),
             restaurant,
         )
-        assertEquals(listOf(LinkChoice(LinkKind.INSTAGRAM, "https://www.instagram.com/troquet")), profile.choices)
+        assertEquals(listOf(LinkChoice(LinkKind.INSTAGRAM, "troquet")), profile.choices)
+        assertEquals("https://www.instagram.com/troquet", profile.url)
         assertEquals(short, profile.shortLink)
 
         // Two forwarders in a row.

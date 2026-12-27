@@ -1,6 +1,6 @@
 # Privacy policy – Still There – POI survey
 
-*Last updated: 25 December 2026*
+*Last updated: 26 December 2026*
 
 Still There – POI survey ("the app", package `io.github.tbo47.stillthere`) helps OpenStreetMap
 contributors keep shops, restaurants and other places on the map up to date. It is an open-source
@@ -14,7 +14,7 @@ app sends data only to the services listed below, and only for the purpose given
 
 | Permission | What it is used for |
 |---|---|
-| Precise location | Showing where you are on the map, downloading the places around you, and placing a new place where you stand. If you leave recording on, also recording which cell towers and Wi-Fi networks are heard where (see below). The app uses your location only while it is on screen, never in the background. |
+| Precise location | Showing where you are on the map, downloading the places around you, and placing a new place where you stand. If you turn recording on, also recording which cell towers and Wi-Fi networks are heard where (see below). The app uses your location only while it is on screen, never in the background. |
 | Wi-Fi and network state | Scanning for Wi-Fi networks for the survey, and checking whether you are on Wi-Fi for the "Over Wi-Fi only" setting. |
 | Camera | Scanning a QR code on a shop's door or menu, and taking a photo of a sign for the optional AI reader. Asked for only when you first use one of these features. Pictures are not stored. |
 | Internet | Talking to the services below. |
@@ -44,8 +44,9 @@ Software Kft. in Hungary and delivered through Cloudflare) and aerial imagery fr
 (server.arcgisonline.com). Like any website, these servers see your IP address and which part
 of the map is shown. See the [OpenFreeMap privacy policy](https://openfreemap.org/privacy/).
 
-**BeaconDB and OpenCelliD** (only if recording is on; you can turn it off when the app first
-asks, or later in the menu under "Cell towers and Wi-Fi"). The app records only while it is on
+**BeaconDB and OpenCelliD** (only if recording is on. It is off until you turn it on, in the
+menu under "Cell towers and Wi-Fi" or when the app invites you to after some days of use, and
+you can turn it off again in the same place). The app records only while it is on
 screen. It sends GPS positions along your way together with the cell towers and Wi-Fi networks heard there, to
 [BeaconDB](https://beacondb.net) and, if you entered your own OpenCelliD access token, to
 [OpenCelliD](https://opencellid.org). These are public databases that let other devices find
@@ -74,7 +75,8 @@ the app's menu. No photo is read or sent until you tap the button, choose one of
   diagnostics, but not the photo or the text read from it. See
   [ML Kit data disclosure](https://developers.google.com/ml-kit/android-data-disclosure).
 - With the "Claude (Anthropic API)" method, which you have to choose and set up with your own
-  Anthropic API key, the photo is sent to Anthropic to read the details from it. See
+  Anthropic API key, the photo is sent to Anthropic to read the details from it. When you save
+  the key, the app asks Anthropic once whether it is valid; no photo goes with that. See
   [Anthropic's privacy policy](https://www.anthropic.com/legal/privacy).
 
 The app never sends your contacts, phone number, files or photos you did not take in the app.

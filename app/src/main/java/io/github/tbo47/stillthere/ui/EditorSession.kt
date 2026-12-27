@@ -8,8 +8,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.tbo47.stillthere.core.ai.PoiTagApplier
 import io.github.tbo47.stillthere.core.cuisine.Cuisine
+import io.github.tbo47.stillthere.core.hours.HolidayDays
 import io.github.tbo47.stillthere.core.hours.OhRule
 import io.github.tbo47.stillthere.core.hours.OpeningHours
+import io.github.tbo47.stillthere.core.hours.YearDay
 import io.github.tbo47.stillthere.core.links.LinkChoice
 import io.github.tbo47.stillthere.core.links.LinkProposal
 import io.github.tbo47.stillthere.core.links.Links
@@ -29,6 +31,7 @@ import io.github.tbo47.stillthere.core.osm.Poi
 import io.github.tbo47.stillthere.core.osm.PoiKind
 import io.github.tbo47.stillthere.core.osm.TagDiff
 import io.github.tbo47.stillthere.core.types.TypeChange
+import java.time.LocalDate
 
 /** A picked brand that would overwrite existing tags and waits for the user's OK. */
 class PendingSuggestion(
@@ -84,7 +87,10 @@ sealed interface ScanState {
 @Stable
 class EditorSession(
     val poi: Poi,
-    /** Lower-case ISO country code of where the POI is, if known; picks the local cuisine. */
+    /**
+     * Lower-case ISO country code of where the POI is, if known; picks the local cuisine and the
+     * days of the year offered for the opening hours.
+     */
     private val country: String? = null,
     initialTags: Map<String, String> = poi.tags,
 ) {
@@ -118,6 +124,16 @@ class EditorSession(
 
     /** How far the editor was scrolled: it leaves the screen while a position is chosen on the map. */
     val scroll = ScrollState(0)
+
+    /**
+     * The question whether to throw away what was changed is open. Whatever is about to close an
+     * editor that [isDirty] sets this and leaves the editor open: its close button, the system's
+     * back, the sheet it is in being pushed down, a tap on another POI.
+     */
+    var confirmDiscard: Boolean by mutableStateOf(false)
+
+    /** "What is it?" is open over the editor, for another kind of place. */
+    var choosingType: Boolean by mutableStateOf(false)
 
     // ---- position --------------------------------------------------------------------------
 
@@ -446,6 +462,9 @@ class EditorSession(
     }
 
     val openingHours: List<OhRule> get() = OpeningHours.parse(tags[OpeningHours.KEY])
+
+    /** The days of the year to offer for a new rule on [today]: see [HolidayDays]. */
+    fun offeredYearDays(today: LocalDate): List<YearDay> = HolidayDays.offered(country, today, openingHours)
 
     /** Rewrites `opening_hours` from the rules; with no rules left, the tag is removed. */
     fun setOpeningHours(rules: List<OhRule>) {

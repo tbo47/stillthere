@@ -16,6 +16,23 @@ data class BBox(val west: Double, val south: Double, val east: Double, val north
     fun contains(other: BBox): Boolean =
         other.west >= west && other.east <= east && other.south >= south && other.north <= north
 
+    val center: LatLon get() = LatLon((south + north) / 2, (west + east) / 2)
+
+    /**
+     * The box with [share] of its width added on its left and on its right, and as much of its
+     * height above and below: with 0.5, twice as wide and twice as high around the same middle.
+     */
+    fun grown(share: Double): BBox {
+        val dLon = (east - west) * share
+        val dLat = (north - south) * share
+        return BBox(
+            west = (west - dLon).coerceAtLeast(-180.0),
+            south = (south - dLat).coerceAtLeast(-90.0),
+            east = (east + dLon).coerceAtMost(180.0),
+            north = (north + dLat).coerceAtMost(90.0),
+        )
+    }
+
     fun toApiString(): String = "%.7f,%.7f,%.7f,%.7f".format(java.util.Locale.ROOT, west, south, east, north)
 }
 
@@ -46,6 +63,24 @@ object Geo {
     /** The position as OSM will store it: latitude and longitude rounded to seven decimals. */
     fun rounded(position: LatLon): LatLon =
         LatLon(Math.round(position.lat * 1e7) / 1e7, Math.round(position.lon * 1e7) / 1e7)
+
+    /**
+     * How far the point is from [from], as a number that is cheap to work out and good enough to
+     * put nearby points in order: degrees squared, with a degree of longitude as short as it is
+     * at [from]. The database orders by the same ([io.github.tbo47.stillthere.data.PoiStore.nearestIn]).
+     */
+    fun nearness(from: LatLon, lat: Double, lon: Double): Double {
+        val dLat = lat - from.lat
+        val dLon = (lon - from.lon) * cos(Math.toRadians(from.lat))
+        return dLat * dLat + dLon * dLon
+    }
+
+    /**
+     * Whether a list of the points nearest to the middle of [view], cut off after one that is
+     * [reach] away from it ([nearness]), holds every point of the view: it does when no corner of
+     * the view is further away than that.
+     */
+    fun reaches(view: BBox, reach: Double): Boolean = nearness(view.center, view.north, view.east) <= reach
 
     /** The box that extends [radiusMeters] from the centre in each of the four directions. */
     fun boxAround(lat: Double, lon: Double, radiusMeters: Double): BBox {

@@ -29,7 +29,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +48,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.tbo47.stillthere.R
 import io.github.tbo47.stillthere.StillThereApp
 import io.github.tbo47.stillthere.core.survey.SendOutcome
+import io.github.tbo47.stillthere.core.survey.SurveyInvite
 import io.github.tbo47.stillthere.core.survey.ThrottleHint
 import io.github.tbo47.stillthere.data.survey.SurveyController
 import io.github.tbo47.stillthere.data.survey.SurveyPrefs
@@ -65,6 +65,8 @@ private const val WHAT_IS_SENT =
     "Sent are positions along your way with the towers and networks heard there. No name and no " +
         "account go with them. Hidden networks, and networks whose owner opted out with “_nomap” in " +
         "the name, are left out."
+private const val WHAT_IS_SENT_SHORT =
+    "Sent are positions along your way with the towers and networks heard there, without a name or an account."
 
 private const val OPENCELLID_SITE = "https://opencellid.org/"
 
@@ -79,6 +81,22 @@ private fun kinds(prefs: SurveyPrefs): String = when {
     prefs.wifi && prefs.cells -> "cell towers and Wi-Fi networks"
     prefs.cells -> "cell towers"
     else -> "Wi-Fi networks"
+}
+
+/** What the menu says under "Cell towers and Wi-Fi": what is recorded, or that nothing is. */
+fun surveyMenuLine(prefs: SurveyPrefs): String = when {
+    !prefs.wanted ->
+        "Off. Switched on, the app records cell towers and Wi-Fi networks along the way, for BeaconDB and OpenCelliD."
+    // Wi-Fi networks go to BeaconDB alone.
+    !prefs.cells -> "Recording Wi-Fi networks along the way, for BeaconDB."
+    else -> "Recording ${kinds(prefs)} along the way, for BeaconDB and OpenCelliD."
+}
+
+/** [surveyMenuLine] as the settings stand. */
+@Composable
+fun surveyMenuLine(): String {
+    val prefs by rememberSurvey().settings.state.collectAsStateWithLifecycle()
+    return surveyMenuLine(prefs)
 }
 
 /**
@@ -114,13 +132,15 @@ fun SurveyButton(onMessage: (String) -> Unit, modifier: Modifier = Modifier) {
 
 /**
  * Everything about the survey that happens without being asked for: recording while the app is
- * on screen, the explanation shown once, and the suggestion about Android's Wi-Fi scan limit.
+ * on screen, the invitation to switch it on, and the suggestion about Android's Wi-Fi scan limit.
  * It draws nothing unless a dialog is due.
  *
  * @param active false while the GPS gate is showing: nothing starts and nothing is asked
+ * @param mayAsk false while the user is in the middle of something (an editor, a dialog, the
+ *               camera): what is due waits until the map is free again
  */
 @Composable
-fun SurveyHost(active: Boolean) {
+fun SurveyHost(active: Boolean, mayAsk: Boolean = true) {
     val survey = rememberSurvey()
     val context = LocalContext.current
     val prefs by survey.settings.state.collectAsStateWithLifecycle()
@@ -132,15 +152,15 @@ fun SurveyHost(active: Boolean) {
     // The scan limit changes outside the app: looked at again on every return.
     var returns by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { returns++ }
-    if (!active) return
+    if (!active || !mayAsk) return
 
     val throttled = remember(returns, prefs.wifi) { survey.wifiThrottled }
 
+    // One at a time, and never one right after the other: see ThrottleHint.MIN_DAYS.
     when {
-        !prefs.introSeen -> SurveyIntroDialog(sendAtFirst = prefs.wanted) { send ->
-            survey.settings.update { it.introAnswered(send) }
-        }
-        ThrottleHint.due(prefs.useDays.count, prefs.wifi, throttled, prefs.throttleHintDay) -> {
+        SurveyInvite.due(prefs.useDays.count, prefs.wanted, prefs.decidedDay) ->
+            SurveyInviteDialog { accept -> survey.settings.update { it.invited(accept) } }
+        ThrottleHint.due(prefs.useDays.count, prefs.wifi, throttled, prefs.throttleHintDay, prefs.decidedDay) -> {
             // Either answer starts the count of days until the next reminder.
             val shown = { survey.settings.update { it.copy(throttleHintDay = it.useDays.count.coerceAtLeast(1)) } }
             ThrottleDialog(
@@ -156,63 +176,33 @@ fun SurveyHost(active: Boolean) {
 }
 
 /**
- * Shown once, when the map is first reached with the position allowed: the question whether
- * towers and networks are to be recorded and sent to BeaconDB and OpenCelliD. The switch that
- * answers it is on to begin with. Nothing is recorded before "Continue", and the dialog cannot
- * be left any other way.
- *
- * @param sendAtFirst where the switch stands when the dialog opens
+ * The invitation to switch the recording on, made to somebody who uses the app often and again
+ * every now and then while nothing is recorded; see [SurveyInvite]. Short, because it comes
+ * unasked: what is recorded, whom it helps, and how to stop it. A tap beside it is "Not now".
  */
 @Composable
-private fun SurveyIntroDialog(sendAtFirst: Boolean, onAnswer: (send: Boolean) -> Unit) {
-    // Saveable: turning the phone must not put a switch back on that was just switched off.
-    var send by rememberSaveable { mutableStateOf(sendAtFirst) }
+private fun SurveyInviteDialog(onAnswer: (accept: Boolean) -> Unit) {
     AlertDialog(
-        onDismissRequest = {},
-        title = { Text("Do you want to help two public projects?") },
+        onDismissRequest = { onAnswer(false) },
+        title = { Text("Help two open projects?") },
         text = {
-            // On an ordinary phone all of it shows at once. Where it does not fit, the text scrolls and
-            // the switch stays in view: nobody should say yes to something they have not seen.
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Column(
-                    Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        "While Still There is on screen, it can note which cell towers and Wi-Fi networks your " +
-                            "phone hears where, and send that on. With it, other devices find out where they are " +
-                            "without GPS."
-                    )
-                    Text("• $ABOUT_BEACONDB")
-                    Text("• $ABOUT_OPENCELLID")
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            painterResource(R.drawable.ic_survey),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            "This button in the corner of the map pauses the recording.",
-                            modifier = Modifier.padding(start = 12.dp),
-                        )
-                    }
-                    Text(WHAT_IS_SENT, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(
-                        "OpenCelliD also needs an access token. You can add it in the menu under “Cell towers and Wi-Fi”, " +
-                            "and change your answer there.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                SwitchRow(
-                    title = "Send to BeaconDB and OpenCelliD",
-                    note = if (send) "On: recorded along the way and sent." else "Off: nothing is recorded or sent.",
-                    checked = send,
-                    onChange = { send = it },
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "You use Still There often. While it is on screen, it can record the cell towers and Wi-Fi " +
+                        "networks along your way, for two public projects:"
+                )
+                Text("• $ABOUT_BEACONDB")
+                Text("• $ABOUT_OPENCELLID")
+                Text(
+                    "$WHAT_IS_SENT_SHORT A button on the map pauses it, and the menu switches it off again, " +
+                        "under “Cell towers and Wi-Fi”.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         },
-        confirmButton = { TextButton(onClick = { onAnswer(send) }) { Text("Continue") } },
+        confirmButton = { TextButton(onClick = { onAnswer(true) }) { Text("Turn on") } },
+        dismissButton = { TextButton(onClick = { onAnswer(false) }) { Text("Not now") } },
     )
 }
 
@@ -324,13 +314,13 @@ fun SurveySettingsDialog(onDismiss: () -> Unit) {
                     title = "Wi-Fi networks",
                     note = if (prefs.wifi && !wifiCanScan) "Wi-Fi is switched off on this phone, so none are heard." else "Sent to BeaconDB.",
                     checked = prefs.wifi,
-                    onChange = { on -> survey.settings.update { it.copy(wifi = on) } },
+                    onChange = { on -> survey.settings.update { it.copy(wifi = on).decided() } },
                 )
                 SwitchRow(
                     title = "Cell towers",
                     note = if (token.isBlank()) "Sent to BeaconDB. With a token below, to OpenCelliD as well." else "Sent to BeaconDB and OpenCelliD.",
                     checked = prefs.cells,
-                    onChange = { on -> survey.settings.update { it.copy(cells = on) } },
+                    onChange = { on -> survey.settings.update { it.copy(cells = on).decided() } },
                 )
                 if (prefs.wanted && prefs.paused) {
                     Text(

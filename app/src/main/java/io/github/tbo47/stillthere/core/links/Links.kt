@@ -42,7 +42,7 @@ data class LinkChoice(val kind: LinkKind, val value: String)
 
 /** What the app offers to do with a scanned link. */
 data class LinkProposal(
-    /** The link the choices are about. */
+    /** The link the choices are about, as an address a browser can open. */
     val url: String,
     /**
      * What the QR code itself holds, when that only forwards to [url] on another site (a link
@@ -125,8 +125,11 @@ object Links {
         val shortLink = scanned.takeIf { entry > 0 }
         val onTheSite = urls.drop(entry)
 
-        // A profile on a social network has its own key and its own tidy form.
-        onTheSite.firstNotNullOfOrNull(::profile)?.let { return LinkProposal(it.value, shortLink, listOf(it), 0) }
+        // A profile on a social network has its own key and its own tidy form. That form is not
+        // always an address (an Instagram name, a WhatsApp number), but the proposal's link is.
+        onTheSite.firstNotNullOfOrNull(::profile)?.let {
+            return LinkProposal(openUrl(it.kind, it.value) ?: it.value, shortLink, listOf(it), 0)
+        }
 
         val choices = buildList {
             add(LinkChoice(LinkKind.WEBSITE, landed))
@@ -246,9 +249,10 @@ object Links {
         val page = first.lowercase(Locale.ROOT)
         fun second(): String? = segments.getOrNull(1)
         return when {
+            // The account name alone, not the address: `contact:instagram=le_troquet`.
             url.isOn("instagram.com") ->
                 if (page in INSTAGRAM_PAGES || !INSTAGRAM_NAME.matches(first)) null
-                else LinkChoice(LinkKind.INSTAGRAM, "https://www.instagram.com/$first")
+                else LinkChoice(LinkKind.INSTAGRAM, first)
 
             url.isOn("facebook.com") -> facebook(url, segments)
 

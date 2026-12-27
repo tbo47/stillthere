@@ -236,6 +236,47 @@ class SurveyRulesTest {
     }
 
     @Test
+    fun `nobody is invited to record before the third day of use`() {
+        assertEquals(3, SurveyInvite.MIN_DAYS)
+        assertFalse("the first start", SurveyInvite.due(daysUsed = 0, wanted = false, decidedOnDay = 0))
+        assertFalse(SurveyInvite.due(daysUsed = 1, wanted = false, decidedOnDay = 0))
+        assertFalse(SurveyInvite.due(daysUsed = 2, wanted = false, decidedOnDay = 0))
+        assertTrue(SurveyInvite.due(daysUsed = 3, wanted = false, decidedOnDay = 0))
+        assertTrue("it waits for an answer", SurveyInvite.due(daysUsed = 8, wanted = false, decidedOnDay = 0))
+    }
+
+    @Test
+    fun `the invitation returns after thirty more days of use`() {
+        assertEquals(30, SurveyInvite.REMIND_AFTER_DAYS)
+        assertFalse("the day it was answered", SurveyInvite.due(daysUsed = 3, wanted = false, decidedOnDay = 3))
+        assertFalse(SurveyInvite.due(daysUsed = 32, wanted = false, decidedOnDay = 3))
+        assertTrue(SurveyInvite.due(daysUsed = 33, wanted = false, decidedOnDay = 3))
+        assertFalse("and thirty days after that answer", SurveyInvite.due(daysUsed = 62, wanted = false, decidedOnDay = 33))
+        assertTrue(SurveyInvite.due(daysUsed = 63, wanted = false, decidedOnDay = 33))
+        assertFalse("switched off in the settings on the second day", SurveyInvite.due(daysUsed = 3, wanted = false, decidedOnDay = 2))
+    }
+
+    @Test
+    fun `nobody who records is invited`() {
+        assertFalse(SurveyInvite.due(daysUsed = 3, wanted = true, decidedOnDay = 0))
+        assertFalse(SurveyInvite.due(daysUsed = 90, wanted = true, decidedOnDay = 3))
+    }
+
+    @Test
+    fun `the scan limit is not pointed out right after the invitation`() {
+        assertFalse("a yes on the third day", ThrottleHint.due(3, recording = true, throttled = true, shownOnDay = 0, decidedOnDay = 3))
+        assertFalse(ThrottleHint.due(5, recording = true, throttled = true, shownOnDay = 0, decidedOnDay = 3))
+        assertTrue("three days of use later", ThrottleHint.due(6, recording = true, throttled = true, shownOnDay = 0, decidedOnDay = 3))
+        assertFalse("switched on in the settings on the first day", ThrottleHint.due(3, recording = true, throttled = true, shownOnDay = 0, decidedOnDay = 1))
+        assertTrue(ThrottleHint.due(4, recording = true, throttled = true, shownOnDay = 0, decidedOnDay = 1))
+        assertFalse(
+            "a reminder that fell due while nothing was recorded",
+            ThrottleHint.due(36, recording = true, throttled = true, shownOnDay = 5, decidedOnDay = 36),
+        )
+        assertTrue(ThrottleHint.due(39, recording = true, throttled = true, shownOnDay = 5, decidedOnDay = 36))
+    }
+
+    @Test
     fun `the scan limit is pointed out after three days of use`() {
         assertFalse(ThrottleHint.due(daysUsed = 2, recording = true, throttled = true, shownOnDay = 0))
         assertTrue(ThrottleHint.due(daysUsed = 3, recording = true, throttled = true, shownOnDay = 0))

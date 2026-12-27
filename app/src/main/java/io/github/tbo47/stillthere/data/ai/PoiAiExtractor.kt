@@ -33,6 +33,9 @@ class PoiAiExtractor(http: OkHttpClient) : AutoCloseable {
         }
     }
 
+    /** Whether Anthropic accepts this key; asked before it is stored. */
+    suspend fun checkClaudeKey(apiKey: String): KeyCheck = claude.checkKey(apiKey)
+
     private suspend fun extractWithOcr(bitmap: Bitmap, onStatus: (String) -> Unit): ExtractedPoi {
         onStatus("Reading text from photo…")
         val ocrText = ocr.recognizeText(bitmap)

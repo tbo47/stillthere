@@ -1,6 +1,8 @@
 package io.github.tbo47.stillthere.ui
 
 import io.github.tbo47.stillthere.core.survey.SendOutcome
+import io.github.tbo47.stillthere.core.survey.SurveyInvite
+import io.github.tbo47.stillthere.core.survey.UseDays
 import io.github.tbo47.stillthere.data.survey.SurveyPrefs
 import io.github.tbo47.stillthere.data.survey.SurveyStatus
 import org.junit.Assert.assertEquals
@@ -8,9 +10,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The defaults of the survey, and what the "Cell towers and Wi-Fi" dialog says about how it is going. */
+/**
+ * The defaults of the survey, the answers to its invitation, what an older version leaves behind,
+ * and what the menu and the "Cell towers and Wi-Fi" dialog say about how it is going.
+ */
 class SurveyStatusLinesTest {
-    private val prefs = SurveyPrefs(introSeen = true)
+    /** Somebody who has switched the recording on. */
+    private val prefs = SurveyPrefs(wifi = true, cells = true)
 
     private fun lines(
         prefs: SurveyPrefs = this.prefs,
@@ -20,15 +26,16 @@ class SurveyStatusLinesTest {
     ) = statusLines(prefs, status, emulator, onWifi)
 
     @Test
-    fun `recording is wanted from the start, over any connection, without a token`() {
+    fun `nothing is recorded from the start`() {
         val fresh = SurveyPrefs()
-        assertTrue(fresh.wifi)
-        assertTrue(fresh.cells)
-        assertTrue(fresh.wanted)
+        assertFalse(fresh.wifi)
+        assertFalse(fresh.cells)
+        assertFalse(fresh.wanted)
+        assertFalse(fresh.recording)
         assertFalse(fresh.paused)
         assertFalse(fresh.wifiOnly)
         assertEquals("", fresh.token)
-        assertFalse("but nothing is recorded before the explanation is answered", fresh.recording)
+        assertEquals("the user has not been asked and has not said anything", 0, fresh.decidedDay)
     }
 
     @Test
@@ -42,28 +49,64 @@ class SurveyStatusLinesTest {
     }
 
     @Test
-    fun `the question at the first start, left as it stands, means yes`() {
-        val fresh = SurveyPrefs()
-        val answered = fresh.introAnswered(send = fresh.wanted)
-        assertEquals(fresh.copy(introSeen = true), answered)
-        assertTrue(answered.wifi && answered.cells && answered.recording)
+    fun `a yes to the invitation switches both kinds on`() {
+        val asked = SurveyPrefs(useDays = UseDays(3, "2026-12-26"))
+        val yes = asked.invited(accept = true)
+        assertTrue(yes.wifi && yes.cells && yes.recording)
+        assertEquals("the day of the answer is kept", 3, yes.decidedDay)
     }
 
     @Test
-    fun `a no at the first start records nothing`() {
-        val answered = SurveyPrefs().introAnswered(send = false)
-        assertTrue(answered.introSeen)
-        assertFalse(answered.wanted)
-        assertFalse(answered.recording)
+    fun `a no to the invitation changes nothing but the day it was given`() {
+        val asked = SurveyPrefs(useDays = UseDays(3, "2026-12-26"))
+        assertEquals(asked.copy(decidedDay = 3), asked.invited(accept = false))
+        assertFalse(asked.invited(accept = false).wanted)
     }
 
     @Test
-    fun `a yes keeps what the settings said before, unless that was nothing`() {
-        val cellsOnly = SurveyPrefs(wifi = false).introAnswered(send = true)
-        assertFalse(cellsOnly.wifi)
-        assertTrue(cellsOnly.cells)
-        val nothing = SurveyPrefs(wifi = false, cells = false).introAnswered(send = true)
-        assertTrue(nothing.wifi && nothing.cells)
+    fun `a switch of the settings counts as an answer`() {
+        val on = SurveyPrefs(useDays = UseDays(7, "2026-12-26")).copy(cells = true).decided()
+        assertEquals(7, on.decidedDay)
+        assertEquals("before the first day of use was counted", 1, SurveyPrefs().decided().decidedDay)
+    }
+
+    // What an installation of version 0.3 or earlier had stored, which asked at the first start
+    // with recording on unless the user said no.
+
+    @Test
+    fun `an old installation that never answered the first question records nothing`() {
+        val old = SurveyPrefs(wifi = true, cells = true, useDays = UseDays(1, "2026-12-20"))
+        val kept = old.afterQuestionAtFirstStart(answered = false)
+        assertFalse(kept.wanted)
+        assertEquals("and is invited like anybody else", 0, kept.decidedDay)
+    }
+
+    @Test
+    fun `an old installation that said yes goes on recording`() {
+        val old = SurveyPrefs(wifi = true, cells = false, token = "t", sent = 40, useDays = UseDays(9, "2026-12-20"))
+        assertEquals(old, old.afterQuestionAtFirstStart(answered = true))
+    }
+
+    @Test
+    fun `an old installation that said no is not invited right away`() {
+        val old = SurveyPrefs(wifi = false, cells = false, useDays = UseDays(9, "2026-12-20"))
+        val kept = old.afterQuestionAtFirstStart(answered = true)
+        assertFalse(kept.wanted)
+        assertEquals(9, kept.decidedDay)
+        assertFalse(SurveyInvite.due(daysUsed = 10, wanted = kept.wanted, decidedOnDay = kept.decidedDay))
+        assertTrue(SurveyInvite.due(daysUsed = 39, wanted = kept.wanted, decidedOnDay = kept.decidedDay))
+    }
+
+    @Test
+    fun `the menu says what is recorded, or that nothing is`() {
+        assertEquals(
+            "Off. Switched on, the app records cell towers and Wi-Fi networks along the way, for BeaconDB and OpenCelliD.",
+            surveyMenuLine(SurveyPrefs()),
+        )
+        assertEquals("Recording cell towers and Wi-Fi networks along the way, for BeaconDB and OpenCelliD.", surveyMenuLine(prefs))
+        assertEquals("Recording cell towers along the way, for BeaconDB and OpenCelliD.", surveyMenuLine(prefs.copy(wifi = false)))
+        assertEquals("Wi-Fi networks go to BeaconDB alone", "Recording Wi-Fi networks along the way, for BeaconDB.", surveyMenuLine(prefs.copy(cells = false)))
+        assertEquals("a pause does not change it", surveyMenuLine(prefs), surveyMenuLine(prefs.copy(paused = true)))
     }
 
     @Test

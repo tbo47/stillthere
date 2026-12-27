@@ -109,7 +109,7 @@ class PoiScanResultTest {
         )
         assertEquals("restaurant", updated["amenity"])
         assertEquals("Bistro Bleu", updated["name"])
-        assertEquals("https://www.instagram.com/bistrobleu", updated["contact:instagram"])
+        assertEquals("bistrobleu", updated["contact:instagram"])
         assertEquals("+33 1 23 45 67 89", updated["contact:phone"])
         assertEquals("Tu-Su 11:30-23:00", updated["opening_hours"])
     }

@@ -3,6 +3,7 @@ package io.github.tbo47.stillthere.data
 import android.content.Context
 import io.github.tbo47.stillthere.core.nsi.NsiIndex
 import io.github.tbo47.stillthere.core.nsi.RegionIndex
+import io.github.tbo47.stillthere.core.osm.BBox
 import io.github.tbo47.stillthere.core.osm.ChangesetComment
 import io.github.tbo47.stillthere.core.osm.CheckDate
 import io.github.tbo47.stillthere.core.osm.EditMerge
@@ -27,7 +28,12 @@ import java.time.LocalDate
 /** Whether the surroundings of a position have been downloaded. */
 enum class AreaStatus { MISSING, STALE, FRESH }
 
-data class NearbyPoi(val poi: Poi, val distanceMeters: Double)
+/**
+ * The POIs of a part of the map, see [Repository.inView].
+ * @param all  these are all the POIs of the area asked for
+ * @param more not even the part in view is complete: there are POIs in it that are not among these
+ */
+data class PoisInView(val pois: List<Poi>, val all: Boolean, val more: Boolean)
 
 /** What a download brought. */
 class Downloaded(
@@ -73,27 +79,35 @@ class Repository(
     // ---- reading ---------------------------------------------------------------------------
 
     /**
-     * The [limit] nearest POIs within [radiusMeters] of the position, nearest first. The one with
-     * the key [keep] comes along at the end when it is within the radius but not among them.
+     * The POIs of [area], which is the part of the map in [view] and some more around it. At most
+     * [limit] of them: with more than that, the ones nearest to the middle of the view. In the
+     * order of their keys, which says nothing but is the same every time, so that the same POIs
+     * make the same list.
      */
-    suspend fun nearest(
-        lat: Double,
-        lon: Double,
-        radiusMeters: Double,
-        limit: Int,
-        keep: String? = null,
-    ): List<NearbyPoi> =
+    suspend fun inView(area: BBox, view: BBox, limit: Int): PoisInView =
         withContext(Dispatchers.IO) {
-            store.poisIn(Geo.boxAround(lat, lon, radiusMeters))
-                // An edited object stays visible whatever the edit turned it into, except
-                // one the user removed: that is gone from the list until the removal is undone.
-                .filter { !it.deleted && (PoiKind.isPoi(it.tags) || it.isModified) }
+            val middle = view.center
+            // One more than wanted tells whether there are more.
+            val found = store.nearestIn(area, middle.lat, middle.lon, limit + 1)
+            val all = found.size <= limit
+            val kept = found.take(limit)
+            // They come nearest first, so nothing nearer than the last one is missing.
+            val reach = kept.lastOrNull()?.let { Geo.nearness(middle, it.element.lat, it.element.lon) } ?: 0.0
+            val pois = kept
                 // A moved object is where the user put it, not where the server has it.
-                .map { NearbyPoi(it, Geo.distanceMeters(lat, lon, it.position.lat, it.position.lon)) }
-                .filter { it.distanceMeters <= radiusMeters }
-                .sortedBy { it.distanceMeters }
-                .filterIndexed { index, nearby -> index < limit || nearby.poi.key == keep }
+                .filter { isShown(it) && area.contains(it.position.lat, it.position.lon) }
+                .sortedBy { it.key }
+            PoisInView(pois, all = all, more = !all && !Geo.reaches(view, reach))
         }
+
+    /** The POI if it is one the map shows (see [isShown]), else null. */
+    suspend fun shownPoi(key: String): Poi? = poi(key)?.takeIf(::isShown)
+
+    /**
+     * Whether the map shows the object. An edited one stays visible whatever the edit turned it
+     * into, except one the user removed: that is gone until the removal is undone.
+     */
+    private fun isShown(poi: Poi): Boolean = !poi.deleted && (PoiKind.isPoi(poi.tags) || poi.isModified)
 
     suspend fun poi(key: String): Poi? = withContext(Dispatchers.IO) { store.poi(key) }
 

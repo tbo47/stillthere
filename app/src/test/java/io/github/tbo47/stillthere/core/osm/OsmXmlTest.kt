@@ -170,4 +170,36 @@ class OsmXmlTest {
         assertTrue(box.contains(Geo.boxAround(48.85, 2.35, 100.0)))
         assertEquals("2.3431743,48.8455084,2.3568257,48.8544916", box.toApiString())
     }
+
+    @Test
+    fun aBoxGrowsAroundItsMiddle() {
+        val box = BBox(west = 2.0, south = 48.0, east = 2.4, north = 48.2)
+        val grown = box.grown(0.5)
+        assertEquals(1.8, grown.west, 1e-9)
+        assertEquals(2.6, grown.east, 1e-9)
+        assertEquals(47.9, grown.south, 1e-9)
+        assertEquals(48.3, grown.north, 1e-9)
+        assertEquals(48.1, box.center.lat, 1e-9)
+        assertEquals(2.2, box.center.lon, 1e-9)
+        assertEquals(box.center.lat, grown.center.lat, 1e-9)
+        assertEquals(box.center.lon, grown.center.lon, 1e-9)
+        assertTrue(grown.contains(box))
+        // Not beyond the ends of the world.
+        val whole = BBox(-180.0, -90.0, 180.0, 90.0)
+        assertEquals(whole, whole.grown(0.5))
+    }
+
+    @Test
+    fun aListCutOffBeyondTheCornersOfTheViewHoldsAllOfTheView() {
+        val view = BBox(west = 2.0, south = 48.0, east = 2.2, north = 48.1)
+        val middle = view.center
+        val corner = Geo.nearness(middle, view.north, view.east)
+        assertTrue(Geo.reaches(view, corner))
+        assertTrue(Geo.reaches(view, corner * 1.01))
+        assertFalse(Geo.reaches(view, corner * 0.99))
+        assertFalse("nothing found: nothing is known to be complete", Geo.reaches(view, 0.0))
+        // East to west counts for less than north to south, as it does on the ground.
+        assertTrue(Geo.nearness(middle, middle.lat, middle.lon + 0.1) < Geo.nearness(middle, middle.lat + 0.1, middle.lon))
+        assertEquals(0.0, Geo.nearness(middle, middle.lat, middle.lon), 0.0)
+    }
 }

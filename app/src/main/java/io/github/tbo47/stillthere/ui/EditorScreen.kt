@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,10 +29,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -58,15 +59,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import io.github.tbo47.stillthere.R
 import io.github.tbo47.stillthere.core.cuisine.Cuisine
@@ -90,6 +101,11 @@ import java.time.LocalDate
  * sense for it left out: it has no check date to show, cannot have closed down, and is
  * discarded where another one would be deleted.
  *
+ * It is the upper stop of the sheet at the foot of the map, and so is drawn inside that sheet,
+ * under its handle. What it lays over the whole screen is drawn by [EditorOverlays].
+ *
+ * @param active false while it is not the editor in use: sliding away after it was closed, or
+ *   out of sight while its POI gets another position. It does not answer the system's back then.
  * @param onMove the user wants to choose another position on the map
  * @param onAi reads name, links, phone and hours off a photo into the form; null hides the
  *   button (it is offered only when turned on in the menu)
@@ -104,30 +120,43 @@ fun EditorScreen(
     onSave: () -> Unit,
     onDelete: () -> Unit,
     onMove: () -> Unit,
-    onScanned: (String) -> Unit,
     onSkipLinkCheck: () -> Unit,
     onClose: () -> Unit,
+    active: Boolean = true,
     onAi: (() -> Unit)? = null,
 ) {
     val focusManager = LocalFocusManager.current
     // Leaves the name field first, so that the keyboard is not in the way of the camera.
     val scan = { focusManager.clearFocus(); session.startScan() }
-    var confirmDiscard by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmObsolete by remember { mutableStateOf(false) }
     var nameFocused by remember { mutableStateOf(false) }
-    var choosingType by remember { mutableStateOf(false) }
     var tagDialog by remember { mutableStateOf<TagDialogState?>(null) }
     val tags = session.tags
     val disused = PoiKind.isDisused(tags)
 
     fun close() {
-        if (session.isDirty) confirmDiscard = true else onClose()
+        if (session.isDirty) session.confirmDiscard = true else onClose()
     }
-    BackHandler { close() }
+    BackHandler(enabled = active) { close() }
+
+    // Scrolling the form past its top pulls the sheet down, which closes the editor – as long as
+    // nothing would be lost by that. With changes in it, the form keeps what is left of a scroll
+    // to itself: the sheet then moves only by its handle and the bar under it, on purpose.
+    val keepScroll = remember(session) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
+                if (session.isDirty) available else Offset.Zero
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity =
+                if (session.isDirty) available else Velocity.Zero
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(
+            // The colour of the sheet it is in.
+            containerColor = MaterialTheme.colorScheme.surface,
             topBar = {
                 TopAppBar(
                     title = {
@@ -138,37 +167,44 @@ fun EditorScreen(
                         )
                     },
                     navigationIcon = {
+                        // Down, where the sheet goes: back to the few lines about the POI.
                         IconButton(onClick = ::close) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                        }
-                    },
-                    actions = {
-                        if (onAi != null) {
-                            IconButton(onClick = { focusManager.clearFocus(); onAi() }) {
-                                Icon(painterResource(R.drawable.ic_ai_sparkle), contentDescription = "Read a sign with AI")
-                            }
-                        }
-                        IconButton(onClick = scan) {
-                            Icon(painterResource(R.drawable.ic_qr_code_scanner), contentDescription = "Scan QR code")
+                            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Close the details")
                         }
                     },
                 )
             },
             bottomBar = {
                 Surface(tonalElevation = 3.dp) {
-                    Button(
-                        // Saving straight from the name field skips the box with these tags.
-                        onClick = { if (session.obsoleteTags.isEmpty()) onSave() else confirmObsolete = true },
-                        modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(12.dp),
+                    // The two cameras beside the button everything ends with: under the thumb,
+                    // and above the keyboard while the name is typed.
+                    Row(
+                        Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            when {
-                                session.isUnsaved -> "Add POI"
-                                session.isNew || session.isDirty -> "Save"
-                                PoiKind.isDisused(session.tags) -> "Still closed ✓"
-                                else -> "Still there ✓"
+                        Button(
+                            // Saving straight from the name field skips the box with these tags.
+                            onClick = { if (session.obsoleteTags.isEmpty()) onSave() else confirmObsolete = true },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(
+                                when {
+                                    session.isUnsaved -> "Add POI"
+                                    session.isNew || session.isDirty -> "Save"
+                                    PoiKind.isDisused(session.tags) -> "Still closed ✓"
+                                    else -> "Still there ✓"
+                                }
+                            )
+                        }
+                        CameraButton(R.drawable.ic_qr_code_scanner, "QR", "Scan QR code", scan)
+                        // Last, where the preview has it too.
+                        if (onAi != null) {
+                            CameraButton(R.drawable.ic_ai_sparkle, "AI", "Read a sign with AI") {
+                                focusManager.clearFocus()
+                                onAi()
                             }
-                        )
+                        }
                     }
                 }
             },
@@ -177,11 +213,12 @@ fun EditorScreen(
                 Modifier
                     .padding(padding)
                     .fillMaxSize()
+                    .nestedScroll(keepScroll)
                     .verticalScroll(session.scroll)
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
                 CheckDate.untouchedYears(session.poi, today, freshFor)?.let { UntouchedNotice(it) }
-                TypePart(session, onChange = { focusManager.clearFocus(); choosingType = true })
+                TypePart(session, onChange = { focusManager.clearFocus(); session.choosingType = true })
                 NameField(session, onFocus = { nameFocused = it })
                 // Not while the list of brands for what is being typed is open: that list is
                 // the quicker way to the same tags.
@@ -195,7 +232,11 @@ fun EditorScreen(
                 }
 
                 SectionTitle("Opening hours")
-                OpeningHoursEditor(rules = session.openingHours, onChange = session::setOpeningHours)
+                OpeningHoursEditor(
+                    rules = session.openingHours,
+                    onChange = session::setOpeningHours,
+                    yearDays = session.offeredYearDays(today),
+                )
 
                 SectionTitle("Website and social media")
                 LinksEditor(
@@ -296,21 +337,6 @@ fun EditorScreen(
                 Spacer(Modifier.height(24.dp))
             }
         }
-
-        AnimatedVisibility(visible = choosingType, enter = fadeIn(), exit = fadeOut()) {
-            TypeChooser(
-                nsi = session.nsi,
-                onPick = { choosingType = false; session.changeType(it) },
-                onBack = { choosingType = false },
-                onPickBrand = { choosingType = false; session.changeType(it) },
-                backDescription = "Back without changing it",
-            )
-        }
-
-        // Over everything, and only while scanning: the camera is not kept running otherwise.
-        if (session.scan == ScanState.Camera) {
-            QrScannerScreen(onResult = onScanned, onClose = session::endScan)
-        }
     }
 
     ScanDialogs(
@@ -400,9 +426,9 @@ fun EditorScreen(
         )
     }
 
-    if (confirmDiscard) {
+    if (session.confirmDiscard) {
         AlertDialog(
-            onDismissRequest = { confirmDiscard = false },
+            onDismissRequest = { session.confirmDiscard = false },
             title = { Text(if (session.isUnsaved) "Discard this new POI?" else "Discard changes?") },
             text = {
                 Text(
@@ -411,10 +437,54 @@ fun EditorScreen(
                 )
             },
             confirmButton = {
-                TextButton(onClick = { confirmDiscard = false; onClose() }) { Text("Discard") }
+                TextButton(onClick = { session.confirmDiscard = false; onClose() }) { Text("Discard") }
             },
-            dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep editing") } },
+            dismissButton = { TextButton(onClick = { session.confirmDiscard = false }) { Text("Keep editing") } },
         )
+    }
+}
+
+/**
+ * A button of the editor's bottom bar that opens a camera: the QR scanner or the AI sign reader.
+ * Two letters and an icon, so that the button beside it keeps room for its label.
+ *
+ * @param description what a screen reader says in place of the two letters
+ */
+@Composable
+private fun CameraButton(icon: Int, label: String, description: String, onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = Modifier.clearAndSetSemantics {
+            contentDescription = description
+            role = Role.Button
+            onClick(label = null) { onClick(); true }
+        },
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(18.dp))
+        Text(label, Modifier.padding(start = 4.dp), maxLines = 1, softWrap = false)
+    }
+}
+
+/**
+ * What the editor lays over the whole screen: "What is it?" for another kind of place, and the
+ * camera for a QR code. Drawn by the app's root, above the sheet the editor itself is in.
+ */
+@Composable
+fun EditorOverlays(session: EditorSession, onScanned: (String) -> Unit) {
+    AnimatedVisibility(visible = session.choosingType, enter = fadeIn(), exit = fadeOut()) {
+        TypeChooser(
+            nsi = session.nsi,
+            onPick = { session.choosingType = false; session.changeType(it) },
+            onBack = { session.choosingType = false },
+            onPickBrand = { session.choosingType = false; session.changeType(it) },
+            backDescription = "Back without changing it",
+        )
+    }
+
+    // Over everything, and only while scanning: the camera is not kept running otherwise.
+    if (session.scan == ScanState.Camera) {
+        QrScannerScreen(onResult = onScanned, onClose = session::endScan)
     }
 }
 
