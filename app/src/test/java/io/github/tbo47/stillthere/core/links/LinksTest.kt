@@ -34,6 +34,34 @@ class LinksTest {
         assertEquals("https://example.com/?ref=door&page=2", link("https://example.com/?ref=door&igsh=abc&page=2&utm_whatever=1"))
         assertTrue("fbclid" in TRACKING_PARAMS && "utm_source" in TRACKING_PARAMS && "igsh" in TRACKING_PARAMS)
         assertFalse("id" in TRACKING_PARAMS || "ref" in TRACKING_PARAMS || "page" in TRACKING_PARAMS)
+        // Ids of a campaign, of an advertisement and of the reader of a newsletter.
+        assertEquals(
+            "https://example.com/menu?lang=fr",
+            link("https://example.com/menu?pk_source=flyer&_hsmi=12&mkt_tok=AbC&lang=fr&ref_src=twsrc%5Etfw&fbadid=7&sfmc_id=9"),
+        )
+        // Names that are in the registry but select the page on other sites stay.
+        assertEquals("https://example.com/?cid=4&sid=2&pp=1&adid=8&kb=3", link("https://example.com/?cid=4&sid=2&pp=1&adid=8&kb=3"))
+        // Compared exactly: a parameter is not cut off for resembling one.
+        assertEquals("https://example.com/?fbclid2=a&Si=b", link("https://example.com/?fbclid2=a&Si=b&si=c"))
+        assertEquals(210, TRACKING_PARAMS.size)
+    }
+
+    @Test
+    fun aLinkCopiedFromAnInstagramBioLosesAllItsTracking() {
+        // What "Copy link" gives for the website in a place's Instagram profile: Instagram adds
+        // three utm_ parameters to it and a click id of some 180 characters.
+        val copied = "https://www.example.fr/?utm_source=ig&utm_medium=social&utm_content=link_in_bio&fbclid=" +
+            "PAb21jcAAaBbCcleHRuA2FlbQIxMQBwZG9mAnNydGMGYXBwX2lkDzAwMDAwMDAwMDAwMDAwMAABp-aBcDeF-gHiJkLmNoPqRsTuVwXyZ_aem_aBcDeFgHiJkLmNoPqRsTuV"
+        assertEquals("https://www.example.fr/", link(copied))
+        assertEquals("https://www.example.fr/", Links.pasted(copied))
+        assertEquals("https://www.example.fr/", Links.pasted("Le Troquet\n$copied"))
+        // Also when a forwarder adds them on the way, and for whatever is offered.
+        for (chain in listOf(listOf(copied), listOf("https://qr.example/x9", copied))) {
+            val proposal = Links.propose(chain, shop)
+            assertEquals("https://www.example.fr/", proposal.url)
+            assertEquals(listOf(LinkChoice(LinkKind.WEBSITE, "https://www.example.fr/")), proposal.choices)
+        }
+        assertEquals("https://www.example.fr/", Links.settle(listOf(copied, "https://www.example.fr/fr/?fbclid=abc")))
     }
 
     @Test
@@ -44,6 +72,43 @@ class LinksTest {
             "https://user:password@example.com/", "https://exa mple.com", "BEGIN:VCARD\nFN:Le Troquet\nEND:VCARD",
         )) {
             assertEquals(text, QrContent.Other(text), Links.read(text))
+        }
+    }
+
+    @Test
+    fun aPastedTextGivesTheAddressInIt() {
+        // The address alone, in every form a QR code may hold it.
+        assertEquals("https://www.instagram.com/le_troquet/", Links.pasted("https://www.instagram.com/le_troquet/?igsh=MWx5"))
+        assertEquals("https://www.example.fr", Links.pasted("  www.example.fr \n"))
+        assertEquals("https://example.com/Menu", Links.pasted("HTTPS://EXAMPLE.COM/Menu"))
+        // Among other words, as "Share" writes it; the first one counts.
+        assertEquals(
+            "https://example.com/troquet?id=4",
+            Links.pasted("Le Troquet on Example:\nhttps://example.com/troquet?utm_source=share&id=4 and https://example.com/other"),
+        )
+        // Without what closes the sentence, but with a bracket of its own.
+        assertEquals("https://example.com/menu", Links.pasted("Our menu (https://example.com/menu)."))
+        assertEquals("https://example.com/a", Links.pasted("See “https://example.com/a”, please"))
+        assertEquals("https://en.wikipedia.org/wiki/Troquet_(bar)", Links.pasted("Read https://en.wikipedia.org/wiki/Troquet_(bar)."))
+        // Only the whole text may do without https://.
+        for (text in listOf(
+            "", "  ", "Le Troquet", "see example.com for more", "tel:+33123456789", "sk-ant-secret",
+            "WIFI:S:Troquet;T:WPA;P:secret;;", "https://", "ftp://example.com/a", "https://user:password@example.com/",
+        )) {
+            assertNull(text, Links.pasted(text))
+        }
+    }
+
+    @Test
+    fun aPastedInstagramLinkGoesToContactInstagram() {
+        for (text in listOf(
+            "https://www.instagram.com/le_troquet?igsh=MWx5",
+            "https://www.instagram.com/le_troquet/profilecard/?igsh=MWx5",
+            "Le Troquet (@le_troquet) https://www.instagram.com/le_troquet/",
+        )) {
+            val proposal = Links.propose(listOf(Links.pasted(text)!!), restaurant)
+            assertEquals(text, listOf(LinkChoice(LinkKind.INSTAGRAM, "le_troquet")), proposal.choices)
+            assertEquals(text, mapOf("contact:instagram" to "le_troquet"), Links.apply(emptyMap(), proposal.choices.single()))
         }
     }
 

@@ -84,6 +84,8 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -340,6 +342,7 @@ fun MainScreen(
                             enabled = poi != null && session == null && !state.uploading,
                             onCheck = { viewModel.toggleCheck(shown) },
                             onMore = { viewModel.openEditor(shown.key) },
+                            onQr = { viewModel.startQrScan(shown.key) },
                             // Null hides the AI button: it is shown only when turned on in the menu.
                             onAi = if (aiPrefs.showButton) ({ viewModel.startAiScan(shown.key) }) else null,
                             onDecide = { viewModel.decide(shown.key) },
@@ -359,6 +362,7 @@ fun MainScreen(
                                 onSave = viewModel::saveEditor,
                                 onDelete = viewModel::deleteEditorPoi,
                                 onMove = viewModel::startMoving,
+                                onPasteLink = viewModel::linkPasted,
                                 onSkipLinkCheck = viewModel::skipLinkCheck,
                                 onClose = viewModel::closeEditor,
                                 active = open === session && placement == null,
@@ -379,6 +383,7 @@ fun MainScreen(
                         focus = viewModel.focus,
                         gps = state.gps,
                         pois = state.pois,
+                        houseNumbers = state.houseNumbers,
                         // The pin of the placing mode is the only one then.
                         selected = poi.takeIf { placement == null },
                         covered = if (poi != null && placement == null && previewHeight > 0) geometry.peek else 0,
@@ -422,7 +427,7 @@ fun MainScreen(
                             MyLocationButton(
                                 tracking = state.tracking && state.gps != null,
                                 placing = placement != null,
-                                onClick = viewModel::enableTracking,
+                                onClick = viewModel::onMyLocation,
                                 modifier = Modifier.padding(8.dp),
                             )
                         }
@@ -802,8 +807,10 @@ private fun Busy(text: String) {
 
 /**
  * The preview of the selected POI, which is what the sheet shows at its middle stop: which one it
- * is, and "Still here". A tap anywhere else on it opens the editor ([onMore]), as pulling the
- * sheet up does: the way to everything else about the POI.
+ * is, "Still here", and the cameras: the QR scanner ([onQr]) and, when turned on, the AI sign
+ * reader. A tap anywhere else on it opens the editor ([onMore]), as pulling the sheet up does:
+ * the way to everything else about the POI. It has no button for that, on purpose: an "Edit"
+ * beside "Still here" was confusing.
  *
  * @param enabled false while an upload runs, which must not meet with a new change. A download may:
  *                what it brings is put under the change, see [io.github.tbo47.stillthere.core.osm.EditMerge]
@@ -816,6 +823,7 @@ private fun PoiPreview(
     enabled: Boolean,
     onCheck: () -> Unit,
     onMore: () -> Unit,
+    onQr: () -> Unit,
     onAi: (() -> Unit)?,
     onDecide: () -> Unit,
     modifier: Modifier = Modifier,
@@ -852,7 +860,7 @@ private fun PoiPreview(
                 canToggle = canToggle,
                 enabled = enabled,
                 onCheck = onCheck,
-                onMore = onMore,
+                onQr = onQr,
                 onAi = onAi,
                 modifier = it,
             )
@@ -974,8 +982,8 @@ private fun PoiPreviewText(
 }
 
 /**
- * The buttons of the preview: check/checked, the way to the editor for whoever does not find the
- * handle, and AI scan when [onAi] is given.
+ * The buttons of the preview: check/checked, then the two cameras in the order the editor has
+ * them beside its "Save": the QR scanner, and the AI scan when [onAi] is given.
  */
 @Composable
 private fun PoiPreviewButtons(
@@ -984,7 +992,7 @@ private fun PoiPreviewButtons(
     canToggle: Boolean,
     enabled: Boolean,
     onCheck: () -> Unit,
-    onMore: () -> Unit,
+    onQr: () -> Unit,
     onAi: (() -> Unit)?,
     modifier: Modifier,
 ) {
@@ -1013,13 +1021,18 @@ private fun PoiPreviewButtons(
             }
         }
         OutlinedButton(
-            onClick = onMore,
-            modifier = Modifier.heightIn(min = MenuButtonHeight),
+            onClick = onQr,
+            // Two letters to see, the whole of it for a screen reader.
+            modifier = Modifier.heightIn(min = MenuButtonHeight).semantics { contentDescription = "Scan QR code" },
             enabled = enabled,
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         ) {
-            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-            Text("Edit", Modifier.padding(start = 4.dp), maxLines = 1)
+            Icon(
+                painterResource(R.drawable.ic_qr_code_scanner),
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Text("QR", Modifier.padding(start = 4.dp), maxLines = 1)
         }
         if (onAi != null) OutlinedButton(
             onClick = onAi,

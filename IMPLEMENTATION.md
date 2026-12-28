@@ -51,7 +51,8 @@ The app combines ideas for surveying on foot and leaves the rest out.
 Four things were added afterwards: choosing the `cuisine` of a place that serves food with a
 few taps ([Cuisine](#cuisine)); removing a POI of which nothing is left
 ([Removing a POI](#removing-a-poi));
-scanning the QR code a place has on its door or tables to add its website, menu or
+scanning the QR code a place has on its door or tables – or pasting a link copied in another
+app – to add its website, menu or
 social-media page ([Links and QR codes](#links-and-qr-codes)); and adding a POI that is missing on the map or moving one that is in the wrong place,
 by dragging the map under a pin ([Adding and moving a POI](#adding-and-moving-a-poi)).
 
@@ -81,7 +82,7 @@ POIs that are gone. It never changes the shape of a way or a relation (see [Not 
 | Project | Android Studio project, one module `app`, Kotlin + Jetpack Compose |
 | Toolchain | Android Gradle Plugin 9.5.3 (its built-in Kotlin, 2.2.10), Gradle 9.6.0, compile/target SDK 37, minimum SDK 35 |
 | Application id | `io.github.tbo47.stillthere` (also the Kotlin package and the `namespace`) |
-| Version | `0.3` (`versionName` in `app/build.gradle.kts`; it ends up in the changeset tag `created_by` and in the User-Agent), `versionCode` 3 |
+| Version | `0.5` (`versionName` in `app/build.gradle.kts`; it ends up in the changeset tag `created_by` and in the User-Agent), `versionCode` 5 |
 
 From a terminal, Gradle needs a JDK; the one bundled with Android Studio works:
 
@@ -131,7 +132,7 @@ install the app without Google Play.
 
 | Started by | What happens |
 |---|---|
-| Pushing a tag `v<versionName>`, for example `v0.3` | The APK is built and published as a GitHub release of that name: the file `stillthere-0.3.apk`, with notes made from the commits since the release before |
+| Pushing a tag `v<versionName>`, for example `v0.5` | The APK is built and published as a GitHub release of that name: the file `stillthere-0.5.apk`, with notes made from the commits since the release before |
 | "Run workflow" in the repository's Actions tab | The APK is built and not published |
 
 Either way the APK and R8's `mapping.txt`, which makes a stack trace of that build readable, stay
@@ -141,8 +142,8 @@ or when one of the settings below is missing.
 To release: raise `versionCode` and `versionName` in `app/build.gradle.kts`, commit, push, then
 
 ```sh
-git tag v0.3
-git push origin v0.3
+git tag v0.5
+git push origin v0.5
 ```
 
 **One-time setup**, in the repository's Settings → Secrets and variables → Actions:
@@ -204,6 +205,7 @@ File by file:
 | `core/osm/PoiKind.kt` | [What counts as a POI](#what-counts-as-a-poi), closed/open toggle, marking as gone |
 | `core/osm/CheckDate.kt` | [Check dates](#check-dates) |
 | `core/osm/PoiLabel.kt` | Display name and type label derived from tags, with the table of tags that have a wording of their own; what the map writes beside a marker |
+| `core/osm/HouseNumber.kt` | [House numbers](#house-numbers): which objects of a download give one, how it is written, every address once |
 | `core/icons/PoiIcons.kt` | [POI icons](#poi-icons): reading the asset `map/poi_icons.json`, which icon a POI has (`nameFor`), an icon as outlines to draw (`PoiIcon`, `IconShape`, `PathStep`) |
 | `core/osm/TagDiff.kt` | Pending edits as tag differences; the `Poi` type (object + pending changes, what they were based on, pending removal, pending move) and its `position` |
 | `core/osm/EditMerge.kt` | Putting a pending edit onto another version of its object, and what counts as a conflict ([When somebody else changes the same POI](#when-somebody-else-changes-the-same-poi)) |
@@ -220,7 +222,7 @@ File by file:
 | `core/hours/SignHours.kt` | Opening hours as a sign or an AI model writes them (`11h-13h/14h-19h`) turned into `opening_hours` syntax ([From a photo](#from-a-photo)) |
 | `core/ai/SignName.kt` | A name the AI scanner read in capitals, written the way a map writes names ([A name read in capitals](#a-name-read-in-capitals)) |
 | `core/cuisine/Cuisine.kt` | [Cuisine](#cuisine): value lists, labels, suggestions, search, reading and writing the tag |
-| `core/links/Links.kt` | [Links and QR codes](#links-and-qr-codes): what a code holds, which address of a redirect chain is kept, social-network profiles, website or menu, which key |
+| `core/links/Links.kt` | [Links and QR codes](#links-and-qr-codes): what a code or a pasted text holds, which address of a redirect chain is kept, social-network profiles, website or menu, which key |
 | `core/links/TrackingParams.kt` | The query parameters that are cut off a link |
 | `core/nsi/RegionIndex.kt` | Which location codes apply at a position |
 | `core/nsi/NsiIndex.kt` | Brand entries valid at a position, the search over them, recognising a brand by an object's name (`match`), and how a brand writes a name that was read in capitals (`spelling`) |
@@ -249,16 +251,16 @@ File by file:
 | `data/QrDecoder.kt` | Finds a QR code in a greyscale picture (ZXing with the app's settings). No Android import |
 | `data/LinkResolver.kt` | Follows the redirects of a link with `HEAD` requests. No Android import |
 | `StillThereApp.kt` | Application class; creates the objects above once (`AppContainer`) |
-| `MainActivity.kt` | The only activity: login redirect, the main screen, and over it what the editor opens across the whole screen (`EditorOverlays`: the type chooser and the QR scanner), permissions |
+| `MainActivity.kt` | The only activity: login redirect, the main screen, and over it what the editor opens across the whole screen (`EditorOverlays`: the type chooser and the QR scanner), the QR scan started from the preview (`PreviewScanHost`), permissions |
 | `ui/MainViewModel.kt` | State of the main screen, all user actions, the placing mode (`Placement`, `MapCamera`, `MapFocus`) |
 | `ui/MainScreen.kt` | Map, buttons, the sheet of the selected POI – its preview and, pulled up, the editor –, the status line; the pin and the panel of the placing mode |
 | `ui/MapPane.kt` | The MapLibre view: style, markers and how they are drawn (`markerBitmap`), the names beside them, the pin of the selected POI, taps, what it reports about its camera (`MapCallbacks`) |
 | `ui/TypeChooser.kt` | "What is it?" for a POI that is being added or gets another kind of place |
-| `ui/EditorSession.kt` | State of one open POI editor: tags, the last change of type (`TypePick`), why tags are suspected (`ObsoleteReason`), position, where a QR scan stands (`ScanState`) |
+| `ui/EditorSession.kt` | State of one open POI editor: tags, the last change of type (`TypePick`), why tags are suspected (`ObsoleteReason`), position, where the adding of a scanned or pasted link stands (`ScanState`, `LinkSource`) |
 | `ui/EditorScreen.kt` | The POI editor, the delete and discard confirmations; `EditorOverlays` |
 | `ui/CuisineEditor.kt` | The cuisine chips and the full cuisine list |
 | `ui/OpeningHoursEditor.kt` | The opening-hours rows and dialogs |
-| `ui/LinksEditor.kt` | The link rows, the "Scan QR code" button and the dialogs that follow a scan |
+| `ui/LinksEditor.kt` | The link rows, the buttons "Scan QR code" and "Paste link" (which reads the clipboard) and the dialogs that follow either |
 | `ui/ObsoleteTagsUi.kt` | The box and the dialog that offer to remove the previous business's tags |
 | `ui/QrScanner.kt` | The camera screen: permission, live picture, handing frames to `QrDecoder` |
 | `ui/Dialogs.kt` | Upload dialog, menu dialog, the login offer they share (`LoginOffer`), `formatDistance` |
@@ -445,17 +447,30 @@ at the start.
 turns it back on and recentres. The button's icon shows which state it is in. This is how Every
 Door behaves. Selecting a POI does not turn it off.
 
+**"My location" also lets go of the selected POI** (`MainViewModel.onMyLocation`, since
+2026-12-28): the red pin goes, and the sheet with it. Whoever asks for where they are is no
+longer after that POI, and the preview would only cover the map they want to see.
+
+- Also when tracking was already on and the map does not move: the tap still ends the selection.
+- With the editor open – the button is only in reach then where the sheet is narrower than the
+  screen, on a phone held sideways or a tablet – the editor closes too. With unsaved changes
+  it stays and asks "Discard changes?", as it does for a tap beside the markers, and the POI
+  stays selected; the map goes to the device all the same.
+- Not while a position is being chosen: nothing is selected when a POI is added, and the
+  editor of a POI being moved waits for the pin.
+
 **Coming back to the app turns tracking on again.** When the app has been off the screen –
 another app or the home screen was up, or the phone was locked – and shows again, the map goes
-to the device and follows it, exactly as after a tap on "my location"
-(`MainViewModel.onBackOnScreen`). Whoever takes the phone out again wants to see where they
+to the device and follows it, as after a tap on "my location" but with the selection left alone
+(`MainViewModel.onBackOnScreen`, which calls `enableTracking` and not `onMyLocation`). Whoever takes the phone out again wants to see where they
 are now, not the place the map was dragged to before it went into the pocket.
 
 - The map goes to the last position known at once, and follows the first new fix when that
   comes ([Location](#location)): after a walk with the phone locked that is a second move.
-- The zoom stays, unless the map is further out than street level, as with the button. The
-  selected POI stays selected, and an open editor stays open with what was typed; the map
-  moves underneath it.
+- The zoom stays, unless the map is further out than street level, as with the button. Unlike
+  with the button, the selected POI stays selected, and an open editor stays open with what
+  was typed; the map moves underneath it. Somebody who looked something up in another app
+  comes back to the POI they were at.
 - **Not while a position is being chosen** ([Choosing a position](#choosing-a-position), the
   type chooser that follows it included): the pin stays where it was put.
 - **Not when the phone is turned.** The screen is rebuilt then, but the app has not been away.
@@ -476,10 +491,11 @@ it, its name turns red, and the sheet comes up with its preview. A tap on anothe
 that one instead.
 
 - The selection **ends** with a tap on the map beside all markers, with the system's back
-  button, and when the preview is pushed down off the screen. It also ends when a POI is being
+  button, with the "my location" button (see "Tracking" above), and when the preview is pushed
+  down off the screen. It also ends when a POI is being
   added, when the POI is removed, and when a download leaves nothing of it that the app shows.
-- It **stays** through everything else: dragging and zooming the map, "my location", the map
-  following the device, aerial imagery, turning the phone – also when the POI is no longer in
+- It **stays** through everything else: dragging and zooming the map, the map
+  following the device, coming back to the app, aerial imagery, turning the phone – also when the POI is no longer in
   view. Its pin is drawn wherever it is (`Repository.shownPoi` reads the POI when the list no
   longer has it).
 - A POI tapped where the preview is about to cover it is moved clear of it by the map
@@ -558,7 +574,7 @@ in its own toolkit:
   showed in the strip of the system's navigation bar, so the screen is cut off at its edges
   (`clipToBounds`).
 
-**The preview** says which POI it is, offers "Still here", and leads to the editor:
+**The preview** says which POI it is, offers "Still here" and a QR scan, and leads to the editor:
 
 | | |
 |---|---|
@@ -567,8 +583,9 @@ in its own toolkit:
 | Only for a [long untouched POI](#long-untouched-pois) | "Not edited for 7 years" on pale yellow (`#FFF3C4`, text `#4A3B00`, corners 6 dp): in words what the yellow ring of its marker said, which the pin does not show |
 | Only with an [open conflict](#when-somebody-else-changes-the-same-poi) | "Someone else changed this too. Tap to choose." in red; a tap opens [the question](#the-question). Opening the editor asks it first, too, and then opens the editor |
 | **"Still here"** | Sets the [check date](#check-dates) to today. The button then says "Checked" with a green mark, and another tap takes the check back. For a closed POI it says "Still closed": what is confirmed is the state on the map. Green and disabled when there is nothing to add: the POI was checked lately, or the user added it. The preview stays after it, so that the result can be seen and taken back; the disc in the pin turns green |
-| **"Edit"** | With a pencil: opens the [editor](#poi-editor), as pulling the sheet up, a tap on the handle and a tap anywhere else on the preview do. It is there for whoever does not find the handle. Screen readers announce the tap on the preview as "Edit details" |
-| **"AI"** | Only when turned on in the [menu](#menu-dialog): the AI sign and menu scanner |
+| **"QR"** | With the scanner icon (a QR code inside a viewfinder; "Scan QR code" for screen readers): scans a code for this POI without opening the editor, and stores the link at once. See [From the preview](#from-the-preview) |
+| **"AI"** | Only when turned on in the [menu](#menu-dialog): the AI sign and menu scanner. Last, as in the bottom bar of the editor |
+| A tap anywhere else on the preview | Opens the [editor](#poi-editor), as pulling the sheet up and a tap on the handle do. Screen readers announce it as "Edit details". There is no button for it. Until 2026-12-27 an **"Edit"** button with a pencil stood where "QR" is now; the user found it confusing on so small a panel |
 
 - The buttons are at least 48 dp high, 8 dp apart; "Still here" takes the width the others
   leave. They stand below the text. From 600 dp of width inside the preview on they stand to
@@ -629,13 +646,12 @@ newer message replaces one still showing.
 ### POI editor
 
 The upper stop of the sheet on the [main screen](#main-screen): opened from the preview of the
-selected POI – by pulling the sheet up, by a tap on its handle, on "Edit" or anywhere else on the
-preview – and for a POI that is being added. It lies on the sheet's ground (`surface`), under the
+selected POI – by pulling the sheet up, by a tap on its handle or anywhere on the preview that is
+not a button – and for a POI that is being added. It lies on the sheet's ground (`surface`), under the
 handle. Top bar: an arrow that points down ("Close the details"), which closes the editor and
-leaves the preview, the
-POI's type ("Fast food") and, on the
-right, an icon that starts a QR scan (see [Links and QR codes](#links-and-qr-codes)), with the AI
-sparkle icon before it (see [AI icon in the editor](#ai-icon-in-the-editor)). Then:
+leaves the preview, and the
+POI's type ("Fast food"). The QR scan and the AI scanner are buttons of the bar at the bottom,
+described after this list. Then:
 
 - Only for a [long untouched POI](#long-untouched-pois): a pale yellow box (`#FFF3C4`, text
   `#4A3B00` – the colours of the "downloaded more than 3 days ago" line) with "Not edited for 7
@@ -657,8 +673,8 @@ sparkle icon before it (see [AI icon in the editor](#ai-icon-in-the-editor)). Th
   has not been answered. The same box, in other words, comes after a change of the kind of place.
 - **Cuisine** – only for places that serve food: a row of chips, see [Cuisine](#cuisine).
 - **Opening hours** – see [Opening hours](#opening-hours).
-- **Website and social media** – the links the POI has, and a "Scan QR code" button; see
-  [Links and QR codes](#links-and-qr-codes).
+- **Website and social media** – the links the POI has, and the buttons "Scan QR code" and
+  "Paste link"; see [Links and QR codes](#links-and-qr-codes).
 - **Position** – a "Move…" button with a pin icon, see [Moving](#moving). After a move: "Moved
   5.1 m from where it is on the map now.", the button reads "Move again…" and a "Put back"
   button stands beside it. For an object that cannot be moved, only the sentence "It is drawn as
@@ -683,6 +699,14 @@ nothing was changed (**"Still closed ✓"** for a closed POI), **"Save"** otherw
 position counts as a change. Either way it
 stores the tags and the position as a pending edit and stamps the check date.
 
+To its right in the same bar (12 dp of margin, 8 dp between the buttons, the first one taking
+the width the others leave) stand the two cameras, outlined, each an 18 dp icon and two letters:
+**"QR"** ("Scan QR code" for screen readers; see [Links and QR codes](#links-and-qr-codes)) and,
+when it is turned on, **"AI"** ("Read a sign with AI"; see
+[AI icon in the editor](#ai-icon-in-the-editor)). The bar stays above the keyboard, so both are
+under the thumb while the name is typed. The preview has the same two in the same order beside
+"Still here". (Up to version 0.3 they were icons in the top bar.)
+
 Leaving with unsaved changes – the arrow, system back, pushing the sheet down by its handle, a
 tap on its handle, or on a wide screen a tap on the map beside it – asks "Discard changes?" –
 "Keep editing" / "Discard". Leaving without changes just closes. Either way the POI stays
@@ -696,8 +720,8 @@ Values typed by the user are trimmed, empty ones are dropped, and keys and value
 
 #### AI icon in the editor
 
-In the top bar, before the QR icon, for every POI (stored or being added) when "Show the AI button
-on a POI" is on. The icon (sparkle, "Read a sign with AI" for screen readers) runs the same AI sign
+In the bottom bar, after the "QR" button, for every POI (stored or being added) when "Show the AI button
+on a POI" is on. The button (sparkle and "AI"; "Read a sign with AI" for screen readers) runs the same AI sign
 & menu scanner as the AI button of the preview – setup dialog on first use, camera, "Extracting
 details", review – but for the form of the editor. The review differs in two points: its button is
 **"Fill in"** instead of "Save to POI", and it has no "Open in editor" (the editor is open already).
@@ -1853,8 +1877,11 @@ comes back unchanged.
 ## Links and QR codes
 
 Shops, restaurants and cafés print QR codes that lead to their website, their menu or their
-Instagram page. The editor scans such a code and stores the link on the POI. The rules are in
-`core/links/Links.kt`; reading the code is `data/QrDecoder.kt`, following the link
+Instagram page. The app scans such a code and stores the link on the POI, in the editor or
+straight from the POI's preview ([From the preview](#from-the-preview)). A link copied in
+another app – the place's Instagram page open in the browser, "Copy link" in the network's own
+app – is pasted with one tap and goes the same way, see [Pasting a link](#pasting-a-link). The
+rules are in `core/links/Links.kt`; reading the code is `data/QrDecoder.kt`, following the link
 `data/LinkResolver.kt`, the UI `ui/QrScanner.kt` and `ui/LinksEditor.kt`.
 
 The steps are: follow the link, cut off tracking parameters, recognise the social network,
@@ -1863,12 +1890,18 @@ already uses.
 
 ### Where it is offered
 
+In the preview of the selected POI: the button "QR" beside "Still here", for a scan with the
+editor closed. What differs there is in [From the preview](#from-the-preview).
+
 In the editor of every POI, in two places:
 
-- an icon on the right of the top bar (a QR code inside a viewfinder, labelled "Scan QR code"
-  for screen readers), so that a scan is one tap away from the opened POI;
+- the button "QR" in the bar at the bottom, beside the button that saves (its icon is a QR code
+  inside a viewfinder; "Scan QR code" for screen readers), so that a scan is one tap away from
+  the opened POI;
 - the section "Website and social media", between Opening hours and Status: one row for each
-  link the object has, and under them an outlined button "Scan QR code".
+  link the object has, and under them an outlined button "Scan QR code" and, beside it, an
+  outlined button "Paste link" with a clipboard icon (see [Pasting a link](#pasting-a-link)).
+  The two stand one under the other where large type leaves no room for both in a line.
 
 A row shows the kind of link ("Website", "Menu", "Instagram"…, in a column 92 dp wide), the
 value without `https://`, `www.` and a closing slash (`Links.display`) on one line – in bold
@@ -1942,9 +1975,65 @@ Tidying: scheme and host are lower-cased, path and query are left as they are; t
 parameters are removed; a `?` or `#` with nothing after it is dropped.
 
 **Tracking parameters.** A query parameter is removed when its name is in the list in
-`core/links/TrackingParams.kt` – 151 names such as `fbclid`, `gclid`, `igshid`, `mc_cid`,
+`core/links/TrackingParams.kt` – 210 names such as `fbclid`, `gclid`, `igshid`, `mc_cid`,
 compared exactly, capitals included – or when it starts with `utm_` in any case. The other parameters keep their order:
 `https://bistro.example/menu?utm_source=table&id=4` becomes `https://bistro.example/menu?id=4`.
+The website link copied from a place's Instagram profile,
+`https://bistro.example/?utm_source=ig&utm_medium=social&utm_content=link_in_bio&fbclid=PAb21j…`
+(a click id of some 180 characters), becomes `https://bistro.example/`.
+
+They are removed twice: from the scanned or pasted address before it is followed, so that a
+click id is not sent on, and from the address that is stored, because a forwarder may add its
+own on the way (see [Where the link leads](#where-the-link-leads)). The website the AI scanner
+reads off a sign goes through `Links.read` too. A value typed or pasted under "All tags" is
+stored as it is written: that is the place for a link the rules get wrong.
+
+The list has three sources, last read on 2026-12-28:
+
+- `_data/params.csv` of https://github.com/mpchadwick/tracking-query-params-registry, without
+  five names short enough to select the page on other sites (`?cid=4`): `pp`, `kb`, `cid`,
+  `sid`, `adid`;
+- `brave-lists/query-filter.json` of https://github.com/brave/adblock-lists, the list the Brave
+  browser uses: its rule for every site, and from its rules for single sites `igsh`, `igshid`
+  (Instagram), `si` (YouTube), `ref_src` and `ref_url` (X), which the app removes on every
+  site. Not taken from those rules: `stkn`, `a`, `s`, `t`;
+- the four names Brave removes everywhere but on pages for unsubscribing
+  (`components/query_filter/browser/utils.cc` in brave-core): `ck_subscriber_id`, `h_sid`,
+  `h_slt`, `mkt_tok`. They name the reader of a newsletter, and no such page belongs on the
+  map.
+
+To bring the list up to date, read the two files again and add what is new; the test
+`trackingParametersAreCutOffAndOthersKept` holds the number of names.
+
+### Pasting a link
+
+"Paste link" takes what the clipboard holds at the moment of the tap. The app looks at the
+clipboard at no other time; Android 12 and later shows its own short note that the app pasted
+from it when the text was copied in another app.
+The first item of the clipboard is read as text (`ClipData.Item.coerceToText`: a copied link
+that is not plain text, a URI for instance, gives its address). The tap also leaves the name
+field, which takes the keyboard away.
+
+`Links.pasted(text)` gives the web address in that text, or none:
+
+| The text | The address |
+|---|---|
+| Is a web address in one of the forms a QR code may hold it (see [What a code may hold](#what-a-code-may-hold)): with or without `https://`, in capitals, after `URL:` | That address, tidied the same way |
+| Holds other words too, as "Share" writes it in many apps: `Le Troquet on Example: https://example.com/troquet.` | The first address in it that starts with `http://` or `https://` (in any case) and runs to the next white space, tidied the same way. What closes the sentence is cut off its end first: any of `.` `,` `;` `:` `!` `?` `"` `'` `”` `’` `»` `>`, and a `)` or `]` when the address has no `(` or `[` of its own, so that `https://en.wikipedia.org/wiki/Troquet_(bar).` loses the full stop only. An address that is refused (a password before the host) is passed over for the next one |
+| Anything else: nothing, plain words, a Wi-Fi code, an address without `https://` among other words | None |
+
+With an address, everything goes on as after a scan: "Checking the link" while it is followed
+(see [Where the link leads](#where-the-link-leads)), then "Add this link?" (see
+[Adding the link](#adding-the-link)). The kind is recognised the same way, so a pasted
+Instagram link is stored under `contact:instagram` as the account name:
+`https://www.instagram.com/le_troquet/profilecard/?igsh=…` gives
+`contact:instagram=le_troquet` (see [Kinds of link](#kinds-of-link) for the other networks and
+for the object that already uses the key `instagram`).
+
+Without one, a dialog "No link to paste" under a clipboard icon: "The clipboard holds no web
+address. Copy the link to the place's website, menu or social-media page first, then tap
+“Paste link” again." and "OK". What the clipboard does hold is not shown – it may be a
+password – and goes nowhere.
 
 ### Where the link leads
 
@@ -2001,7 +2090,9 @@ offers the scanned address instead.
 **What leaves the phone.** Following a link contacts the server named in the code and those it
 forwards to, as opening the link in a browser would, but without cookies and without loading
 the page. It happens right after the scan, without a question; "Skip" stops it, though the
-first request has usually left by then. Nothing about the POI or the user is sent.
+first request has usually left by then. Nothing about the POI or the user is sent. A pasted
+link is followed the same way, right after the tap on "Paste link"; clipboard text without a
+web address in it is sent nowhere.
 
 ### Kinds of link
 
@@ -2057,14 +2148,16 @@ when one of the addresses from the stored one onward has, in lower case, a path 
 
 ### Adding the link
 
-The dialog "Add this link?" shows, under a QR icon:
+The dialog "Add this link?" shows, under a QR icon – a clipboard icon for a pasted link:
 
 1. the value that would be stored, monospaced: for an Instagram profile the account name, not
    an address;
 2. "Open in the browser", to look before adding;
 3. only when the code held a forwarder: in small type "The QR code holds qr.example/x9, which
    only forwards to this address." and "Use the link in the code instead", which replaces the
-   proposal by one made from the scanned address alone;
+   proposal by one made from the scanned address alone. For a pasted link the two read "You
+   pasted qr.example/x9, which only forwards to this address." and "Use the pasted link
+   instead";
 4. the kind. With two possibilities: "Add it as" and the radio rows "Website" and "Menu", each
    with its key at the right in small monospaced type. With one: "Added as Instagram" and the
    key under it;
@@ -2078,11 +2171,58 @@ The dialog "Add this link?" shows, under a QR icon:
 
 "Add" writes the value into the editor's tags (`Links.apply`). As everywhere in the editor,
 nothing is stored until Save; the button at the bottom changes from "Still there ✓" to "Save".
+After a scan started from the preview, "Add" stores the link itself: see
+[From the preview](#from-the-preview).
 
 The steps are the `ScanState` of `ui/EditorSession.kt`: `Camera` → `Checking(url)` →
 `Found(proposal)`, or `NoLink(text)` with no text for a Wi-Fi code; no state when no scan is
 going on. The check runs in the view model (`MainViewModel.qrScanned`), and its result is used
 only if the state is still the same `Checking` – the user may have skipped or cancelled.
+
+A pasted link has no camera step: `MainViewModel.linkPasted(text)` puts the state at
+`Checking`, or at `NothingToPaste` when `Links.pasted` finds no address, which is the dialog
+"No link to paste". `Checking` and `Found` carry a `LinkSource`, `QR_CODE` or `CLIPBOARD`,
+through "Skip" and "Use the … link instead"; it picks the icon and the two sentences about a
+forwarder, nothing else.
+
+### From the preview
+
+The "QR" button in the [preview](#main-screen) of the selected POI runs the same scan for that
+POI while its editor stays closed: the scanner over the whole screen, "Checking the link" with
+"Skip", then "Add this link?", or "No link in this QR code" with "Scan again" – the same
+screens with the same words, decided by the same rules. It is for the commonest case on the
+street: a code on the door, and nothing else to change. What differs:
+
+- **"Add" – or "Replace" – stores the link at once**, as a pending edit: there is no form with
+  a "Save" under it. Like "Save" in the editor it stamps the check date (`CheckDate.saved`), so
+  the preview's first button turns to "Checked", the pencil appears beside the type, the disc
+  in the pin turns green and the upload button counts the POI.
+- **A message says so**, because the preview does not show links: "Website added to Crêperie
+  Elo" – the kind as the dialog names it, then the POI's name, or its type when it has none –
+  and "Website of Crêperie Elo replaced" when the button said "Replace". When storing has
+  something to say about another person's change
+  ([When somebody else changes the same POI](#when-somebody-else-changes-the-same-poi)), that
+  is said in its place.
+- The link is added to the POI as it was when "QR" was tapped, pending changes included: a
+  code scanned a minute ago is answered with "The POI already has this link.", and a second
+  code can be added as the menu beside the first as the website. A pending move stays.
+- Whatever else ends the scan – the cross or back in the scanner, "Cancel", "Close", a tap
+  beside a dialog – stores nothing. The POI stays selected and its preview is there again.
+- The button is disabled while an upload runs, like the rest of the preview. For a POI with an
+  open conflict it asks [the question](#the-question) and does not scan; "QR" is tapped again
+  after the answer.
+- "Paste link" is not offered here, only in the editor. Seeing and removing the links is the
+  editor's part as well: a tap on the preview opens it, and its section lists them.
+
+In the code the scan needs something to hold its `ScanState` and the tags the proposal is made
+for. In the editor that is the `EditorSession`; for the preview `MainViewModel.startQrScan(key)`
+makes an `EditorSession` of the POI that is never shown (`previewScan`) and that carries
+nothing but the scan. `qrScanned` and `skipLinkCheck` work on it when there is one, otherwise
+on the open editor. `PreviewScanHost` in `MainActivity.kt` draws `QrScannerScreen` and
+`ScanDialogs` for it; `addScannedLink(choice)` stores (`Links.apply` on the POI's tags, then
+`Repository.saveTags` without a position) and `endPreviewScan()` drops it. While it is there the
+[invitation](#the-invitation) to the survey does not come up. On iOS: one scan flow with two
+endings, "put it into the form" and "store it now".
 
 ### Opening a stored value
 
@@ -2601,7 +2741,8 @@ client.
 The box reaches 500 m from the list centre in each direction. The XML answer is parsed as a
 stream:
 
-- only objects that are POIs by the rules above are kept;
+- only objects that are POIs by the rules above, or that carry a house number
+  ([House numbers](#house-numbers)), are kept;
 - a node's position is its own; a way's is the centre of the bounding box of its nodes; a
   relation's is the centre of the bounding box of those members whose position is known. An
   object with no known position is dropped;
@@ -2670,9 +2811,55 @@ somebody else has changed in between is therefore not undone.
 does not flash up before the spinner. The outcome is reported as for a download by hand
 ("1721 POIs downloaded", "Download failed: no internet connection").
 
+### House numbers
+
+The map writes the house numbers of the area ([Map](#map)). They come from the same download
+as the POIs (`core/osm/HouseNumber.kt`), not from the tiles of the street map. OpenMapTiles
+keeps one address per street and number in a tile, and where the addresses do not name their
+street – in Paris they are nodes with nothing but `addr:housenumber`, the street being named by
+a relation – that is one of each number per tile of 1.6 km. Around the café the user reported
+(2026-12-28, node 14112620479, Avenue de la Bourdonnais) OpenStreetMap had 93 addresses within
+120 m and the tile 9.
+
+- **Which objects.** Every node, way and relation of the download with the tag
+  `addr:housenumber` and a position – a node's own, the middle of a building: the rules of
+  [Download](#download) – **except POIs**. A POI's number would stand under its marker, where
+  nothing is written, and the building it is in mostly has the number too.
+- **What is written** (`HouseNumbers.text`): the value, without spaces around it. A list –
+  values separated by `;` or `,` – is written as its first and last with an en dash between
+  them (`1;3;5` → `1–5`). A text of more than 10 characters is cut to its first 9, without a
+  space at the end, and "…". An empty value gives nothing.
+- **Every address once** (`HouseNumbers.of`). Where addresses name their street, the same one
+  is often on several objects: the door, the building, a ticket machine in front of it. In
+  Berlin Mitte 112 of the 1267 numbers of a download were such repeats. Objects with the same
+  written number and the same street (`addr:street`, or `addr:place` without one) that are no
+  more than 50 m apart (`SAME_ADDRESS_M`) are one address. It is written on the object most
+  likely to be the door: the one with the fewest tags that do not begin with `addr:`, then a
+  node before a way before a relation, then the lowest id. The objects are gone through in
+  that order, and one is dropped when it is within 50 m of one already kept. Objects that do
+  not name their street are never taken for the same address: at a corner two streets can have
+  the same number a few metres apart.
+- **Stored** in the table `housenumber` ([Storage](#storage)) under the key of the object, with
+  its position and the text as written. A download replaces the numbers inside its box like
+  the POIs, in the same transaction; "Remove downloaded data" removes them all. An object
+  whose middle lies outside the box – a building on its edge – comes with every download of
+  the box and replaces itself, which is what the key is for.
+- **Read** for the map together with the markers and for the same area – the part of the map
+  in view and half as much again on each side – but only from zoom 16
+  (`HOUSE_NUMBERS_READ_ZOOM`), half a level before the map writes them; further out the map is
+  given none. At most 3000 (`MAX_HOUSE_NUMBERS`), with more the ones nearest to the middle of
+  the view, in the order of their keys. They are read again when the map shows something the
+  last reading did not hold (`numbered` in `MainViewModel`, the counterpart of `listed`), and
+  whenever stored data changes.
+
+There are numbers only where data has been downloaded, and only where OpenStreetMap has them
+on nodes, buildings or other objects that are not POIs. Not used: ways with
+`addr:interpolation` (the numbers between two ends), `addr:housename`, `addr:unit`, and an
+address that only a POI carries.
+
 ### Storage
 
-SQLite database `stillthere.db`, schema version 4 (`data/PoiStore.kt`):
+SQLite database `stillthere.db`, schema version 5 (`data/PoiStore.kt`):
 
 ```sql
 CREATE TABLE poi (
@@ -2696,6 +2883,11 @@ CREATE TABLE edit (
   deleted INTEGER NOT NULL DEFAULT 0, -- 1 when the user asked for the object to be removed
   lat REAL, lon REAL,              -- where the user moved the object to; NULL when it was not moved
   base TEXT);                      -- JSON object: the server's tags the changes were made on
+CREATE TABLE housenumber (
+  key TEXT PRIMARY KEY NOT NULL,   -- the object that carries the number: n123 / w123 / r123
+  lat REAL NOT NULL, lon REAL NOT NULL,
+  number TEXT NOT NULL);           -- as it is written on the map
+CREATE INDEX housenumber_lat ON housenumber (lat);
 ```
 
 **A node the user added** is a `poi` row with a key of its own, version 0 and no tags (`{}`),
@@ -2709,6 +2901,12 @@ saving leaves such a node without a single tag, both rows are deleted.
 moved it: `… WHERE (p.lat/p.lon inside the box) OR p.key IN (SELECT key FROM edit WHERE lat/lon
 inside the box)`. The caller then measures from `Poi.position`.
 
+Version 4 lacked the table `housenumber` ([House numbers](#house-numbers)). A version-4
+database gets it empty, and every row of `area` gets `downloaded = 0`: all stored areas count
+as downloaded long ago, so each is fetched again, with its house numbers, when the user comes
+by ([Download](#download): covered only by a box older than 3 days). Until then the map has no
+house numbers there, and where the download cannot be made the status line says that the area
+was downloaded more than 3 days ago.
 Version 3 lacked `edit.base`. A version-3 database gets it with `ALTER TABLE … ADD COLUMN`, filled
 with the tags stored for the object, which is the best the app can still know.
 Version 2 lacked `edit.lat` and `edit.lon`; a version-2 database gets them with two `ALTER
@@ -2956,7 +3154,7 @@ layer that the app adds on top of it. One of the two is visible at a time.
 
 | Layer | Source | Attribution shown on the map |
 |---|---|---|
-| Street map | OpenFreeMap's "Bright" style with two changes (below): the asset `map/bright.json`, made from `https://tiles.openfreemap.org/styles/bright` | OpenFreeMap © OpenMapTiles Data from OpenStreetMap |
+| Street map | OpenFreeMap's "Bright" style with one change (below): the asset `map/bright.json`, made from `https://tiles.openfreemap.org/styles/bright` | OpenFreeMap © OpenMapTiles Data from OpenStreetMap |
 | Aerial imagery | `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}`, 256 px raster tiles up to zoom 19 | Imagery © Esri, Maxar, Earthstar Geographics |
 
 The map can be zoomed to 21. Rotation and tilt are disabled; compass, logo and the library's
@@ -2975,26 +3173,23 @@ There is no key, no account and no limit on use ([terms](https://openfreemap.org
   as it cannot be: tried, a first start without a connection showed an empty map, where the copy
   shows the markers and the position on a plain background. Nor can a change on the server
   break an installed app.
-- **The copy differs from OpenFreeMap's style in two things**, both made by
-  `tools/build_map_style.py`:
-  1. *No shops, restaurants and the like.* The three layers that draw them (`poi_r20`,
-     `poi_r7`, `poi_r1`: an icon and a name each) are taken out. The app writes the names of
-     its own POIs (below), and the style's stood beside them a second time, and beside places
-     the app does not list. The layer `poi_transit` stays: bus stops, stations and airports are
-     not POIs of the app, and their names are landmarks.
-  2. *House numbers.* A layer `housenumber` is put where those three were, so above the
-     drawing and below the street names. The tiles have always carried the numbers (their
-     layer `housenumber`, one field of the same name); OpenFreeMap's styles do not draw them.
-     It shows from zoom 17, the zoom the app starts at: Noto Sans Regular, 11 px at zoom 17
-     growing to 13 px at zoom 19, `#85705f` with a white halo 1 px wide, 3 px of room around
-     each number. Where numbers are too dense for all of them, or a street name or a name of
-     the app needs the room, numbers are left out. There are numbers only where OpenStreetMap
-     has addresses.
+- **The copy differs from OpenFreeMap's style in one thing**, made by
+  `tools/build_map_style.py`: *no shops, restaurants and the like.* The three layers that draw
+  them (`poi_r20`, `poi_r7`, `poi_r1`: an icon and a name each) are taken out. The app writes
+  the names of its own POIs (below), and the style's stood beside them a second time, and
+  beside places the app does not list. The layer `poi_transit` stays: bus stops, stations and
+  airports are not POIs of the app, and their names are landmarks. The app puts its house
+  numbers right below that layer, so the script stops when the style has none of that name.
 
   Nothing else is touched. To take over a newer version of the style:
-  `python3 tools/build_map_style.py`, which fetches it, makes the two changes and writes the
+  `python3 tools/build_map_style.py`, which fetches it, makes the change and writes the
   asset; then look at the map. The script stops instead of guessing when the style no longer
-  has those POI layers or has got house numbers of its own. The iOS app bundles the same file.
+  has those POI layers. The iOS app bundles the same file.
+- **The style draws no house numbers**; the app does (below). OpenFreeMap's styles never drew
+  them. From 2026-12-26 to 2026-12-28 the copy had a layer for the numbers the tiles carry
+  (their layer `housenumber`), put in by the script. It showed too few of them, see
+  [House numbers](#house-numbers). Should OpenFreeMap's style ever get such a layer, the
+  script takes it out.
 - **"Bright", not "Liberty"**, the style OpenFreeMap shows first. Liberty raises the buildings
   in 3D, and even seen from straight above (tilt is disabled) their walls lean over the streets
   and their roofs stand beside the ground plans, by which a POI is placed.
@@ -3011,9 +3206,11 @@ all layers of the street map, hidden at first. Switching to imagery shows that l
 every layer of the street map except its background – the ids of those that were visible are
 noted when the style has loaded – so that the street map is neither downloaded nor drawn
 underneath. The background stays, as the colour of imagery that has not arrived yet. Above zoom
-19 the imagery tiles are magnified.
+19 the imagery tiles are magnified. The house numbers have a layer of their own for imagery
+(below).
 
-The app's own sources and layers (imagery, position, markers, names) have ids that begin with
+The app's own sources and layers (imagery, house numbers, position, markers, names) have ids
+that begin with
 `stillthere-`, which nothing in the style has.
 
 **Never leave the camera on a whole zoom level.** MapLibre chooses the tiles by the whole part
@@ -3038,6 +3235,42 @@ one; the app gives it its own HTTP client, which adds the app's User-Agent
 (`HttpRequestUtil.setOkHttpClient` in `StillThereApp.kt`). OpenFreeMap asks for one only where an
 app downloads areas for offline use, which this app does not do; `tile.openstreetmap.org`
 answered requests without one with "403 Access blocked" images.
+
+**The house numbers** are the app's own ([House numbers](#house-numbers)): one source
+(`stillthere-housenumbers`) and two layers on it, one of them visible at a time.
+
+| Layer | Where | Visible |
+|---|---|---|
+| `stillthere-housenumbers` | Among the street map's lettering, right below its layer `poi_transit` (`NUMBERS_BELOW`): above the drawing, and below the names of bus stops, the street names and the place names, which are therefore placed first. If the style has no layer of that name: above the whole street map | With the street map |
+| `stillthere-housenumbers-imagery` | Above the imagery layer, below the names of the POIs | With aerial imagery |
+
+Both look the same. A house number tells one door of a street from the next, so it is written
+to be found at a glance:
+
+- Noto Sans Bold, the font of the POI names, so nothing more is fetched. 11 px at zoom 16.5,
+  growing evenly to 15 px at zoom 19 and staying there (`NUMBER_SIZE`, `NUMBER_SIZE_FULL`,
+  `NUMBER_FULL_ZOOM`). Dark brown, `#5D4037`: apart from the black of the POI names, and strong
+  on the pale buildings. A white halo 1.5 px wide, which also carries it on imagery. 2 px of
+  room around each number (`text-padding`).
+- **From zoom 16.5** (`HOUSE_NUMBER_MIN_ZOOM`), half a level before the zoom the app starts
+  at. With 17 itself, a map that zooming out and in again had left a hair further out showed
+  no numbers while looking the same.
+- **A number steps aside** when something stands on its place. In a street of shops a marker
+  stands on nearly every number. The number is tried on its place first, then below it, above
+  it, to its right, to its left, and at the four corners (`text-variable-anchor` center, top,
+  bottom, left, right, top-left, top-right, bottom-left, bottom-right: an anchor names the
+  side of the number that touches the place), 0.5 letter heights away (`text-radial-offset`,
+  `NUMBER_OFFSET_EM`). With half its own size that moves its middle by 13 dp at most, which is
+  5 m at zoom 17 and a metre at zoom 19: still the same door. With no room there either, the
+  number is left out. Tried without stepping aside: at the default zoom there was no number
+  left beside a row of markers.
+- **It gives way** to every marker and the pin, to the names of the POIs and, on the street
+  map, to the names of streets and stops. The other way round was not tried: a row of numbers
+  along a house front would stand in the way of every name that crosses it.
+- A tap on a number is a tap on the map beside all markers.
+
+Until 2026-12-28 the numbers were the tiles': Noto Sans Regular, 11 to 13 px, `#85705f`, from
+zoom 17, gone with the street map on aerial imagery, and missing wherever the tiles lack them.
 
 **Drawn on top**, from the bottom up – the order matters, see "What gives way to what":
 
@@ -3107,7 +3340,9 @@ goes. A line is at most 9 letter heights wide; a longer name is broken into line
   and whatever lies under it (`text-allow-overlap`). It still looks for a free side first.
 - **What gives way to what.** The library places lettering from the top layer down, and what
   comes later must keep clear of what is there. From the top: the pin; the markers; the name
-  of the selected POI; the position; the other names; the street map. So
+  of the selected POI; the position; the other names; the house numbers; the street map –
+  except that on the street map the house numbers come after its names of streets and stops
+  ("The house numbers", above). So
   - every marker and the pin are drawn (`icon-allow-overlap`), and lettering keeps clear of
     all of them (`icon-ignore-placement` off, `icon-padding` 0);
   - the selected POI's name keeps clear of the markers where it can, and the other names keep
@@ -4015,7 +4250,7 @@ the app.
 
 ## Tests
 
-`./gradlew testDebugUnitTest` runs 466 JVM tests in `app/src/test/` and `app/src/testDebug/`; no
+`./gradlew testDebugUnitTest` runs 496 JVM tests in `app/src/test/` and `app/src/testDebug/`; no
 device is needed. The second folder holds the tests of the [update check](#update-check),
 whose code a release without the check does not have.
 `NsiTest` reads the two brand files the build has just made (Gradle passes their folder as the
@@ -4027,6 +4262,7 @@ system property `nsi.assets`), so it has to be started through Gradle, as Androi
 | `core/icons/PoiIconsTest.kt` | [POI icons](#poi-icons). With a small file written into the test: the value before the key alone, only the main tag, only the first of several values, a closed POI, a rule with further tags, a tag asked to be there or to be missing, the first of equal rules; an icon read with its defaults, a missing and an unreadable one. With the asset itself (read from `src/main/assets/`): the icons of common POIs, CoMaps' other taggings and replaced tags, every icon drawable (filled or stroked, starting with `M`, inside the disc's frame), every rule naming an icon that is there |
 | `core/osm/EditMergeTest.kt` | A pending edit on another version of its object: different tags, the same change, conflicts with changed and removed tags, both answers and what comes after them, a conflict that outlives another version or ends by itself, check dates, open and closed as one tag, name, brand and main tag as one question, saving on an old copy, a tick during a conflict, removals and moves |
 | `core/osm/ObsoleteTagsTest.kt` | Which names are completely different and which are corrected, shortened or extended; which tags are suspected, which stay (premises, changed by the user, said by the new brand, an address under `contact:`, the start date of a building); after a change of type: what fits the old one only, keys named after it, the name only when asked |
+| `core/osm/HouseNumberTest.kt` | [House numbers](#house-numbers): a number as written, a list as its first and last, nothing for an empty value, a long text cut; a download as Paris has it (nodes without a street): what is kept, where the numbers stand, none from a POI or from an object without a position; every address once: door, building and ticket machine, node before way and the lower id, another number or street, no street at all, the same address far away, `addr:place` |
 | `core/osm/AutoDownloadTest.kt` | When a place without fresh data is downloaded unasked: not while busy or before login, the position while following the device, the zoom while browsing, the 200 m around a failed download |
 | `core/osm/UploadReminderTest.kt` | When uploading is suggested: 50 and 51 pending edits, two hours to the millisecond, nothing pending, a clock that was set back |
 | `core/types/PoiTypesTest.kt` | Every listed type gives an object the app lists, with its own key as main key and the label the rest of the app shows; no type twice; the common choices; the tags that go with a type; the types for elderly people and what their shared main tag stands for; the nail salon, its English and French search words, and the plain beauty salon beside it; search by label, value and synonym, its ranking, accents and punctuation, the limit; which typed tags are accepted and which are not |
@@ -4037,7 +4273,7 @@ system property `nsi.assets`), so it has to be started through Gradle, as Androi
 | `core/hours/SignHoursTest.kt` | [From a photo](#from-a-photo): the two values from the field; every spelling of a time, the 12-hour clock with one "am" or "pm" for both ends, midnight as closing time; what joins the ranges of a day; times without days continuing the rule before; words for several days, `24h/24` and `7j/7`; the words between days and times in each language; several rules without a `;` and when they keep their comma; valid values coming back unchanged; parts not understood kept as written; repairing twice; empty values |
 | `core/ai/SignNameTest.kt` | [A name read in capitals](#a-name-read-in-capitals): which names count as being in capitals and which are left alone; capitals and small letters in the Latin, Cyrillic and Greek alphabets, what stands between the words; link words in six languages, articles inside a phrase and at the start of the name proper; words with an apostrophe; the typographic apostrophe, the accents, `à` and `Thé` in France and none of them elsewhere; acronyms, Roman numerals, numbers and abbreviations; the answer of the brand index; the letter I in Turkey; that every word of the French list has an accent to bring back |
 | `core/cuisine/CuisineTest.kt` | Where the chooser applies, reading and writing the tag, toggling, labels, hand-typed values, suggestions per kind of place and country, search ranking and synonyms; every value in the suggestion lists and the country map is checked to be a listed value |
-| `core/links/LinksTest.kt` | What a code holds (forms of an address, tracking parameters, Wi-Fi and other content), website or menu, every social network with pages that are not profiles, forwarders, redirects within a site, the move to `https`, which key, listing and display, opening a stored value, the length limit |
+| `core/links/LinksTest.kt` | What a code holds (forms of an address, tracking parameters – those removed, those kept on purpose, the number of names – a link copied from an Instagram profile, Wi-Fi and other content), what a pasted text holds (the address alone, among other words, what closes a sentence, a bracket of the address's own, texts without an address), a pasted Instagram link, website or menu, every social network with pages that are not profiles, forwarders, redirects within a site, the move to `https`, which key, listing and display, opening a stored value, the length limit |
 | `core/osm/OsmXmlTest.kt` | XML parsing (positions of ways and relations, which objects are members), XML writing and escaping, boxes, a box grown around its middle, and when a list cut off at some distance still holds all of a view |
 | `core/sheet/PoiSheetTest.kt` | The sheet of the selected POI: its stop for every state of the app, out of sight while a position is chosen; pulling the preview up, pushing it away, pushing the editor down and out of sight; unsaved changes, also of a new POI; the stop the app itself sends it to; a sheet left somewhere with nothing to show |
 | `core/nsi/NsiTest.kt` | Region lookup, filtering by location, search ranking and applying, against the brand files of the build (Paris and Austin), and one real brand recognised by its name. The data changes daily, so the test only names large brands that have been in NSI for years – Carrefour City, Crédit Agricole, Picard, Au Bureau, H-E-B; if one of them is renamed upstream the test has to follow. Also three of them read in capitals and given their spelling |
@@ -4125,6 +4361,35 @@ the preview shows and what its buttons do is unchanged. The checks of the sheet 
   address that forwards to another site (`http://osm.org/`), "Use the link in the code instead";
   an Instagram address; the same menu link at an optician ("Added as Website", no choice); a
   Wi-Fi code; removing a link with its cross;
+- pasting a link (2026-12-27), with the clipboard set through the emulator's gRPC call
+  `setClipboard`: the button beside "Scan QR code"; an Instagram address with `igsh` at a
+  restaurant ("Added as Instagram", `contact:instagram`, the account name alone, the row added,
+  "Save" on the bottom button); the same address inside a sentence ("The POI already has this
+  link."); another account in brackets with a full stop ("This replaces le_troquet.",
+  "Replace", the row changed); a menu link with two tracking parameters (both gone, "Website"
+  and "Menu" offered); a TikTok address; `http://osm.org/`, which forwards to another site
+  ("You pasted osm.org, which only forwards to this address.", then "Use the pasted link
+  instead"); words without an address ("No link to paste"); a tap while the keyboard was up for
+  the name (keyboard gone, dialog shown). Not seen: "Skip" on a pasted link – the check was
+  over before the tap arrived, also on a slowed network – and Android's own note about the
+  paste. Not tried on a phone, and with no text copied in another app;
+- the "QR" button of the preview (2026-12-27), on a read-only copy of the emulator at the BHV,
+  with codes shown to its camera as posters: the preview of a fast-food place with "Still
+  here", "QR" and "AI" and no "Edit"; a tap on the name opened the editor as before; "QR"
+  opened the scanner over the map, with the editor closed; an address with a tracking parameter
+  ("Add this link?", the parameter gone, "Website" and "Menu"), "Cancel" (the preview again, no
+  pending edit in the database); the same code and "Add": "Website added to Crêperie Elo",
+  "Checked", the pencil, a 1 on the upload button, a green disc in the pin, `website` and
+  `check_date` in the `edit` table; the same code a third time ("The POI already has this
+  link."), "Menu" chosen, "Add" ("Menu added to Crêperie Elo", `website:menu` beside the
+  first); the cross and the system's back in the scanner (the preview again, nothing changed);
+  a Wi-Fi code ("No link in this QR code"), then "Scan again", which read the next poster;
+  another address ("This replaces example.org.", "Replace", "Website of Crêperie Elo
+  replaced"); the editor then listed both links, and its own "QR" button still put a link into
+  the form only ("Save" on the bottom button, nothing stored, "Discard changes?" on leaving);
+  the phone held sideways, with the three buttons to the right of the text. Not tried: a POI
+  with an open conflict, an upload running, a POI the user added, the camera question asked
+  from the preview (the camera was allowed already), "Skip", a screen reader, a real phone;
 - adding: the "+" button and a long press, the pin and its panel, the list following the pin,
   "Zoom in to place it precisely." with "Next" disabled, the pin outside the downloaded area
   ("Download this area" in place of "Next"), system back at every step; the type chooser with
@@ -4479,6 +4744,36 @@ BHV):
 Not tried: walking (whether names change sides while the map follows the device), names in
 other scripts than Latin, and a real phone.
 
+**House numbers from the download** (2026-12-28, on a headless emulator, phone size):
+
+- at the café the user named (Avenue de la Bourdonnais, Paris 7e). Before: one number, "1t",
+  on the whole screen at the default zoom. After: 1358 numbers stored for the download (1353
+  nodes, 5 buildings). At the default zoom they stand all over the screen, 51, 59 and 61 on
+  the café's side of the street and 42, 44 and 48 across it; 53 and 55, between the markers
+  next to the café, are left out there. One level closer 47, 49, 53, 55, 59, 61 and 63 stand
+  along the row of markers, 53 and 55 beside the café's marker. At zoom 19 each number stands
+  at its door, none moved aside;
+- the same without stepping aside, tried first: at the default zoom no number beside the row
+  of markers, and at zoom 18 neither 53 nor 55;
+- aerial imagery: the numbers stay and can be read;
+- started at zoom 16.6: numbers; at zoom 16.4: none; two wheel steps out and two back in:
+  numbers again;
+- at the BHV: numbers between the markers at the default zoom (9, 11, 48, 55, 56 …), more of
+  them one level closer. After a wheel step in, one out, another out and one in, the map was
+  at the default zoom to the eye and had no numbers: the layer then began at zoom 17. Hence
+  16.5;
+- Berlin Mitte (Gipsstraße), where buildings, doors and other objects carry whole addresses:
+  before "every address once", 18, 18A and 30 stood twice on one screen; after it once each,
+  and 1155 numbers were stored instead of 1267;
+- "Remove downloaded data": markers and numbers gone, the three tables empty, the street
+  map's own street names where the POI names had been;
+- an install of 2026-12-17 updated to this build: the stored areas counted as old, the one at
+  the device was fetched again by itself on the first start and had its numbers.
+
+Not tried: a tablet, a real phone, walking, a place where the addresses are only interpolated
+or only on POIs (there the map has no numbers), and how long storing the numbers of a download
+takes on a phone.
+
 **Back to the device when the app returns** (2026-12-26, on a read-only copy of the emulator,
 at the BHV; where the map looked was read from the stored list centre after each step):
 
@@ -4566,6 +4861,23 @@ tracking was off, and a tap brought the map back to the device; "+" started the 
 where only the layer switch was left at the top right and "my location" stood above the panel;
 "Cancel" brought all buttons back. While a download ran, "+" did nothing, as before. Not
 checked there: the phone held sideways.
+
+"My location" ending the selection (2026-12-28; in the list above the selection still stayed
+with it), on a read-only copy of the emulator at the BHV:
+
+- with a POI selected and the map following the device: the tap took the red pin and the sheet
+  away, and the button went back down to the lower edge; the map did not move;
+- after a drag of the map and a tap on another POI: the tap did the same and brought the map
+  back to the device (the list centre read from `shared_prefs/app.xml`);
+- leaving the app with a POI selected and coming back: still selected, its preview up;
+- "Move…" in the editor, then "my location": the map went to the device ("33 m from where it
+  is on the map now."), the panel stayed, and "Cancel" returned to the editor of that POI;
+- the phone held sideways, the editor open beside the button: without changes the tap closed
+  the editor and ended the selection; with a letter typed into the name it asked "Discard
+  changes?", the map went to the device behind the question, and "Keep editing" left the
+  editor as it was.
+
+Not tried: "Discard" in that question, a tablet, a real phone.
 
 Not tried: a screen reader (TalkBack) itself, the dark theme and a large font with the sheet,
 the question about a conflict asked from the preview, the AI button, an upload running while
@@ -4672,7 +4984,11 @@ Deliberate limits of this first version:
   weekdays only, and what it makes of such a notice has not been tried.
 - From a QR code only a web address is taken. Phone numbers, e-mail addresses and contact
   cards in a code are shown as text and not stored. Only QR codes are read, no other barcodes.
-- No field for typing a link; that is done under "All tags". Phone and e-mail have no control.
+- A link is scanned or pasted; there is no field for typing one, that is done under "All
+  tags". Phone and e-mail have no control.
+- From the clipboard only a web address is taken, and only the first one. An account name
+  without an address (`@le_troquet`) is not understood, and nothing but the "Paste link" button
+  reads the clipboard: a link copied before the editor was opened is not offered by itself.
 - Of the social networks only those in the table of [Kinds of link](#kinds-of-link) are
   recognised; a TripAdvisor or Pinterest page (`contact:tripadvisor`, `contact:pinterest`) is
   offered as a website.
@@ -4736,7 +5052,7 @@ Loose ends:
 |---|---|---|
 | `core/` (pure Kotlin) | Swift, file by file | Uses only strings, maps, sets, regular expressions, dates, Unicode normalisation, JSON |
 | JUnit tests | XCTest | Translate together with `core/`; `NsiTest` needs the two brand files in the test bundle |
-| MapLibre Native Android | MapLibre Native iOS | The same style file (`map/bright.json`) from the bundle, house numbers included; add imagery and the app's layers when it has loaded – markers, pin and names are `MLNSymbolStyleLayer`s with the properties and in the order listed under [Map](#map), which are the style specification's and exist on both platforms; keep the camera off whole zoom levels ([Map](#map)); set the User-Agent through the network configuration |
+| MapLibre Native Android | MapLibre Native iOS | The same style file (`map/bright.json`) from the bundle; add imagery and the app's layers when it has loaded – house numbers, markers, pin and names are `MLNSymbolStyleLayer`s with the properties and in the order listed under [Map](#map), which are the style specification's and exist on both platforms; keep the camera off whole zoom levels ([Map](#map)); set the User-Agent through the network configuration |
 | Marker bitmaps drawn on a `Canvas` from `map/poi_icons.json` (`markerBitmap`) | The same file from the bundle; a `UIGraphicsImageRenderer` and one `CGPath` for each shape (`move`, `addLine`, `addQuadCurve`, `addCurve`, `closeSubpath`), given to the style with `setImage(_:forName:)` | No SVG code is needed: see [POI icons](#poi-icons). `PoiIcons` is plain Kotlin and translates with `core/`. Read the file off the main thread |
 | OkHttp | URLSession | Set the User-Agent on every request |
 | SAX parser | `XMLParser` | Also event-based, so the parser translates directly |
@@ -4757,6 +5073,7 @@ Loose ends:
 | Recording cell towers and Wi-Fi networks (`SurveyCollector`, `core/survey/`, `data/survey/`) | **Nothing.** iOS has no public way to list the Wi-Fi networks in range or to read a cell's identity (`NEHotspotNetwork.fetchCurrent` gives the connected network only, and Core Telephony no cell identity) | Leave out the whole [survey](#survey): the invitation, the button on the map, the settings, the suggestion and the queue. `UIBackgroundModes: location` is not needed either |
 | Custom Tab on `<web base>/user/new` ("Create an account") | `SFSafariViewController`, or the same `ASWebAuthenticationSession` as the login | OpenStreetMap's login form has a "Sign Up" tab, so the login session alone already lets a newcomer register |
 | CameraX + ZXing | AVFoundation: `AVCaptureSession` with an `AVCaptureMetadataOutput` limited to `.qr`, or VisionKit's `DataScannerViewController` | The system reads the code, so `QrDecoder` has no counterpart. `NSCameraUsageDescription` in Info.plist. Torch: `AVCaptureDevice.torchMode`. The simulator has no camera: scanning can only be tried on a device, everything after it through `LinksTest` |
+| The clipboard, read at the tap on "Paste link" (`LocalClipboard`, Android's `ClipboardManager`) | SwiftUI's `PasteButton` or UIKit's `UIPasteControl`; otherwise `UIPasteboard.general.string` | Reading `UIPasteboard` from code makes iOS (16 and later) ask "Allow Paste" when the text comes from another app, until the user allows it for good in the app's settings. The system's own paste button is tapped by the user and asks nothing, at the price of its fixed look. `UIPasteboard.general.hasURLs` and `hasStrings` say what is there without reading it. Everything after the read is `Links.pasted` and `LinksTest` |
 | `LinkResolver` on OkHttp | URLSession with a delegate whose `willPerformHTTPRedirection` passes `nil` | That stops the automatic following, so each hop can be recorded. `httpMethod = "HEAD"`, no cookie storage, 2.5 s timeout |
 | Compose | SwiftUI | Time picker: `DatePicker` in hour-and-minute mode |
 | Adaptive launcher icon: background, foreground and one-colour layer | An app icon set with one opaque 1024 × 1024 picture, square corners (the system rounds them) | Render the SVG of [App icon](#app-icon), using the square from 18 to 90 of its canvas as the whole picture; the shop then takes 72 % of the width. The one-colour layer is the start for the tinted variant |
@@ -4844,7 +5161,7 @@ Still There is licensed under Apache-2.0, see [LICENSE](LICENSE).
 | OpenStreetMap data | ODbL | Downloaded at run time, and what the street map is drawn from; credited on the map and in the menu |
 | OpenFreeMap | A free public service, see its [terms](https://openfreemap.org/tos/); its code is MIT | Map tiles, fonts and icons of the street map at run time; credited on the map and in the menu |
 | OpenMapTiles | BSD-3-Clause, design CC BY 4.0 | The schema of those tiles; credited on the map, as its licence asks |
-| "Bright" map style (OpenFreeMap's fork of OSM Bright GL Style) | BSD-3-Clause, design CC BY 4.0 | A copy with two changes ([Map](#map)) is bundled as `map/bright.json`; named in the menu, which says that it was changed |
+| "Bright" map style (OpenFreeMap's fork of OSM Bright GL Style) | BSD-3-Clause, design CC BY 4.0 | A copy with one change ([Map](#map)) is bundled as `map/bright.json`; named in the menu, which says that it was changed |
 | Noto Sans, Maki icons | SIL Open Font License 1.1, CC0 | The lettering and the icons of the street map, fetched from OpenFreeMap at run time |
 | Esri World Imagery | Esri terms of use | Tiles at run time; credited on the map |
 | CoMaps (with what it inherited from Organic Maps and MAPS.ME) | Apache-2.0; © 2020 My.com B.V. (Mail.Ru Group), 2025 Organic Maps Contributors, 2026 CoMaps Contributors | Its map icons, converted into outlines, and its choice of an icon for a tag are bundled as `map/poi_icons.json` ([POI icons](#poi-icons)). The file names the source, the licence, the copyright holders and that the icons were changed; so does the menu. No code of it is used |
@@ -5420,3 +5737,78 @@ Still There is licensed under Apache-2.0, see [LICENSE](LICENSE).
   room. The "Working days" picture shows 24, 25 and 31 December and 1 January because of the
   date it was made on; at another time of the year the dialog offers other days or none. Three
   alternative texts in `README.md` now describe what the pictures show. No code changed.
+- **2026-12-27** – A link can be pasted. In the editor's section "Website and social media" a
+  button "Paste link" stands beside "Scan QR code". It takes the web address the clipboard
+  holds – alone, or the first one among other words, as "Share" writes it – and treats it like
+  a scanned one: followed, tracking parameters cut off, the social network recognised, then
+  "Add this link?". An Instagram link is therefore stored as `contact:instagram` with the
+  account name, any other link as before. A clipboard without an address gives "No link to
+  paste"; what it holds is neither shown nor sent. The clipboard is read at that tap only. See
+  [Pasting a link](#pasting-a-link) and [Adding the link](#adding-the-link). New:
+  `Links.pasted`, `LinkSource`, `ScanState.NothingToPaste`, `MainViewModel.linkPasted` and
+  `followLink`, the `onPaste` of `LinksEditor`, the `onPasteLink` of `EditorScreen`, the
+  drawable `ic_content_paste`. Changed: `ScanState.Checking` and `Found` (`source`),
+  `EditorSession.useLinkInCode`, `MainViewModel.skipLinkCheck`, `LinkDialog` (icon and wording
+  for a pasted link); `PRIVACY.md` and `README.md` name the button. Tests: 478 → 480
+  (`LinksTest`). Checked on the emulator, not on a phone; see
+  [What has been verified](#what-has-been-verified) for what was not seen.
+- **2026-12-27** – The preview of a POI has a "QR" button where its "Edit" button was: the user
+  found "Edit" confusing on the small panel. The editor still opens by a tap anywhere else on
+  the preview, by its handle and by pulling it up. "QR" scans a code for the selected POI with
+  the editor closed, and "Add" in the dialog stores the link at once as a pending edit, stamps
+  the check date and says "Website added to …" or "Website of … replaced"; see
+  [From the preview](#from-the-preview). New: `MainViewModel.previewScan`, `startQrScan`,
+  `addScannedLink`, `endPreviewScan`; `PreviewScanHost` in `MainActivity.kt`; `onQr` in place of
+  the button's `onMore` in `PoiPreviewButtons`. Changed: `qrScanned` and `skipLinkCheck` work on
+  the scan of the preview when there is one. No new tests: the rules it uses (`Links`,
+  `CheckDate.saved`, `EditMerge`) have theirs. Checked on the emulator, not on a phone. Also
+  put right here: the editor's QR and AI buttons have been in its bottom bar, beside "Save",
+  since version 0.4, where this document still had them in the top bar
+  ([POI editor](#poi-editor), [Where it is offered](#where-it-is-offered-1)). Not redone: the
+  screenshots `01_map` and `02_checked` of the three sets, and the README's text for the first,
+  still show "Edit".
+- **2026-12-28** – More tracking parameters are cut off a scanned or pasted link. The user asked
+  for them to go, with the website link copied from a place's Instagram profile as the example
+  (`?utm_source=ig&utm_medium=social&utm_content=link_in_bio&fbclid=…`). That link was already
+  stored without them: every `utm_` name and `fbclid` have been removed from a scanned link
+  since the first version, and from a pasted one since "Paste link" exists. A test now holds
+  the example (with an invented click id), alone, among other words and behind a forwarder.
+  What was missing was in the list: `core/links/TrackingParams.kt` grows from 151 to 210 names
+  with what its two sources have added since – the campaign names of Piwik (`pk_source`…),
+  `_hsmi`, the ad ids of Triple Whale, Northbeam, Billy Grace and others from the registry;
+  `sfmc_id`, `sfmc_activityid`, `syclid`, `ref_src`, `ref_url` from Brave's list – and the four
+  that name the reader of a newsletter (`mkt_tok`, `ck_subscriber_id`, `h_sid`, `h_slt`). Five
+  names of the registry are left out on purpose (`pp`, `kb`, `cid`, `sid`, `adid`). Brave's
+  list has moved to `brave-lists/query-filter.json`; the sources and how to update are in
+  [What a code may hold](#what-a-code-may-hold). No rule changed: names are compared exactly as
+  before, and a value typed under "All tags" is still stored as written. Tests: 480 → 481
+  (`LinksTest`). Unit tests only; not tried on the emulator or on a phone.
+- **2026-12-28** – The "my location" button also ends the selection: the red pin goes and the
+  sheet with it, while the map goes to the device and follows it as before. The user asked for
+  it; until now the selected POI stayed, with its preview over the map. An open editor closes
+  too, and asks "Discard changes?" when it has changes, in which case the POI stays selected.
+  Unchanged: coming back to the app recentres the map and keeps the selection, and in the
+  placing mode the button only moves the map. See "Tracking" and "Selecting a POI" under
+  [Main screen](#main-screen). New: `MainViewModel.onMyLocation`, which the button calls in
+  place of `enableTracking`; `onBackOnScreen` still calls `enableTracking`. No new tests (the
+  view model has none); checked on the emulator, also held sideways, not on a phone; see
+  [What has been verified](#what-has-been-verified).
+- **2026-12-28** – The house numbers are the app's own, and written to be seen. The user asked
+  for them to stand out more, "important to locate stores in crowded cities", and named a café
+  in Paris around which the map showed none although OpenStreetMap has them. Two causes. The
+  tiles of the street map hold one of each number per tile where addresses do not name their
+  street, as in Paris: 9 of the 93 addresses within 120 m of that café. And what was there was
+  small and pale. Now the numbers come with the download of the POIs
+  ([House numbers](#house-numbers)): every object with `addr:housenumber` that is not a POI,
+  every address once, stored in a new table (schema version 5; stored areas count as old after
+  the update and are fetched again by themselves). The map writes them bold, dark brown, 11 to
+  15 px, from zoom 16.5, on aerial imagery too, and a number steps aside by up to 13 dp when a
+  marker or a name stands on its place ("The house numbers" under [Map](#map)). The style's
+  own layer for house numbers, in the asset since 2026-12-26, is gone, and
+  `tools/build_map_style.py` no longer puts one in. New: `core/osm/HouseNumber.kt`,
+  `HouseNumberTest.kt`, `PoiStore.houseNumbersIn`, `Repository.houseNumbers`,
+  `MainUiState.houseNumbers`, `MapHolder.numberLayer`. Changed: `Repository.download`,
+  `PoiStore.replaceArea` and `clearDownloads`, `MainViewModel.refresh` and `see`, `MapPane`,
+  the asset `map/bright.json` (116 layers). Tests: 481 → 496. Checked on the emulator in Paris
+  and Berlin, see [What has been verified](#what-has-been-verified); not on a phone. Not
+  redone: the screenshots in `screenshots/`, which show the map with the old numbers.

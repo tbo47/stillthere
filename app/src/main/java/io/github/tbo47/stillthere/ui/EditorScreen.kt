@@ -94,7 +94,7 @@ import java.time.LocalDate
 
 /**
  * Editor for one POI: kind of place, name with brand suggestions, cuisine (for places that serve food),
- * opening hours, links (also from a scanned QR code), position, open/closed state and, for
+ * opening hours, links (from a scanned QR code or pasted), position, open/closed state and, for
  * everything else, the raw tags. Nothing is stored before [onSave] or [onDelete].
  *
  * A POI that is being added ([EditorSession.isNew]) gets the same editor with what makes no
@@ -107,6 +107,7 @@ import java.time.LocalDate
  * @param active false while it is not the editor in use: sliding away after it was closed, or
  *   out of sight while its POI gets another position. It does not answer the system's back then.
  * @param onMove the user wants to choose another position on the map
+ * @param onPasteLink "Paste link" was tapped; called with the text the clipboard holds
  * @param onAi reads name, links, phone and hours off a photo into the form; null hides the
  *   button (it is offered only when turned on in the menu)
  */
@@ -120,6 +121,7 @@ fun EditorScreen(
     onSave: () -> Unit,
     onDelete: () -> Unit,
     onMove: () -> Unit,
+    onPasteLink: (String) -> Unit,
     onSkipLinkCheck: () -> Unit,
     onClose: () -> Unit,
     active: Boolean = true,
@@ -244,6 +246,8 @@ fun EditorScreen(
                     original = session.poi.element.tags,
                     onRemove = session::removeTag,
                     onScan = scan,
+                    // Leaves the name field as well: the keyboard would squeeze the dialog.
+                    onPaste = { focusManager.clearFocus(); onPasteLink(it) },
                 )
 
                 SectionTitle("Position")

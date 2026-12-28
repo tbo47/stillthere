@@ -28,6 +28,7 @@ before it is saved.
 - Edits opening hours, cuisine, name, and other tags.
 - Suggests tags from the [name-suggestion-index](https://github.com/osmlab/name-suggestion-index) when I type a name.
 - Scans the QR code on a door or table to add a website, menu or social-media link.
+- Pastes a link I copied in another app, with "Paste link" in the editor: an Instagram link becomes `contact:instagram`, any other one the website or the menu.
 - *Experimental:* uses AI to read the name, website, phone number and opening hours from a photo of a sign, door or menu. I tap the AI button next to "Still here", or the sparkle icon in the editor, and choose the first time how photos are read: on the phone, with Gemini Nano if the phone supports it or with text recognition; or, for harder signs, with Claude and my own Anthropic API key (the photo is then sent to Anthropic). The AI button can be hidden in the menu with the switch "Show the AI button on a POI".
 - Adds a missing POI, moves one that is in the wrong place, and removes one that is gone.
 - Stores edits on the phone and uploads them together in a single changeset when I ask.

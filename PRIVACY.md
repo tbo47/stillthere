@@ -1,6 +1,6 @@
 # Privacy policy – Still There – POI survey
 
-*Last updated: 26 December 2026*
+*Last updated: 27 December 2026*
 
 Still There – POI survey ("the app", package `io.github.tbo47.stillthere`) helps OpenStreetMap
 contributors keep shops, restaurants and other places on the map up to date. It is an open-source
@@ -54,9 +54,11 @@ their position without GPS. No name, account or device identifier is sent to Bea
 receives your own access token, which belongs to your OpenCelliD account. Hidden Wi-Fi networks and
 networks whose name ends in "_nomap" are never recorded.
 
-**Websites in QR codes.** When you scan a QR code, the app asks the web server the code points to
+**Websites in QR codes and pasted links.** When you scan a QR code, or paste a link with the
+"Paste link" button, the app asks the web server the link points to
 where the link leads (a request for headers only), so that the final address can be stored. That
-server sees your IP address.
+server sees your IP address. The app reads the clipboard only at the moment you tap "Paste link";
+if it holds no web address, nothing from it is stored or sent.
 
 **GitHub** (only if you installed the app from its GitHub page; the version from Google Play does
 not do this). When you open the app, at most once a day, it asks GitHub (api.github.com, GitHub,

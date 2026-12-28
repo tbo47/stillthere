@@ -3,6 +3,8 @@ package io.github.tbo47.stillthere.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,9 +31,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.res.painterResource
@@ -46,22 +51,31 @@ import io.github.tbo47.stillthere.core.links.LinkProposal
 import io.github.tbo47.stillthere.core.links.Links
 import io.github.tbo47.stillthere.core.links.StoredLink
 import io.github.tbo47.stillthere.core.osm.TagDiff
+import kotlinx.coroutines.launch
 
 /**
- * The links a POI has - website, menu, social networks - and the button that adds one by
- * scanning a QR code. A row opens its link in the browser, to check that it still works; the
- * cross takes the link off the POI. Typing a link by hand is done under "All tags".
+ * The links a POI has - website, menu, social networks - and the two buttons that add one: by
+ * scanning a QR code, or with a link copied in another app. A row opens its link in the
+ * browser, to check that it still works; the cross takes the link off the POI. Typing a link by
+ * hand is done under "All tags".
  *
  * @param original the tags as downloaded: a link that differs from them is shown in bold
+ * @param onPaste "Paste link" was tapped; called with the text in the clipboard, empty when it
+ *   holds none. The clipboard is read at that tap only
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LinksEditor(
     links: List<StoredLink>,
     original: Map<String, String>,
     onRemove: (key: String) -> Unit,
     onScan: () -> Unit,
+    onPaste: (String) -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
     if (links.isNotEmpty()) {
         OutlinedCard(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
             links.forEachIndexed { index, link ->
@@ -95,14 +109,36 @@ fun LinksEditor(
             }
         }
     }
-    OutlinedButton(onClick = onScan) {
-        Icon(painterResource(R.drawable.ic_qr_code_scanner), contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text("Scan QR code")
+    // Side by side, and one under the other where large type leaves no room for both.
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = onScan) {
+            Icon(painterResource(R.drawable.ic_qr_code_scanner), contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Scan QR code")
+        }
+        OutlinedButton(
+            onClick = {
+                scope.launch {
+                    // A clipboard the system does not hand out is one without a link in it.
+                    val copied = runCatching {
+                        clipboard.getClipEntry()?.clipData
+                            ?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
+                    }.getOrNull()
+                    onPaste(copied.orEmpty())
+                }
+            },
+        ) {
+            Icon(painterResource(R.drawable.ic_content_paste), contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Paste link")
+        }
     }
 }
 
-/** The dialogs that follow a scan: checking the link, choosing how to store it, or nothing found. */
+/**
+ * The dialogs that follow a scan or a tap on "Paste link": checking the link, choosing how to
+ * store it, or nothing found.
+ */
 @Composable
 fun ScanDialogs(
     scan: ScanState?,
@@ -129,7 +165,20 @@ fun ScanDialogs(
             dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
         )
 
-        is ScanState.Found -> LinkDialog(scan.proposal, tags, onAdd, onUseLinkInCode, onDismiss)
+        is ScanState.Found -> LinkDialog(scan.proposal, scan.source, tags, onAdd, onUseLinkInCode, onDismiss)
+
+        ScanState.NothingToPaste -> AlertDialog(
+            onDismissRequest = onDismiss,
+            icon = { Icon(painterResource(R.drawable.ic_content_paste), contentDescription = null) },
+            title = { Text("No link to paste") },
+            text = {
+                Text(
+                    "The clipboard holds no web address. Copy the link to the place's website, menu or " +
+                        "social-media page first, then tap “Paste link” again."
+                )
+            },
+            confirmButton = { TextButton(onClick = onDismiss) { Text("OK") } },
+        )
 
         is ScanState.NoLink -> AlertDialog(
             onDismissRequest = onDismiss,
@@ -159,18 +208,20 @@ fun ScanDialogs(
 private const val SHOWN_TEXT_LENGTH = 300
 
 /**
- * Shows the scanned link and asks how to store it. For a social-network profile there is one
- * way; an ordinary link can be the website or, at a place that has one, the menu. Nothing is
- * stored until the POI is saved.
+ * Shows the scanned or pasted link and asks how to store it. For a social-network profile there
+ * is one way; an ordinary link can be the website or, at a place that has one, the menu. Nothing
+ * is stored until the POI is saved.
  */
 @Composable
 private fun LinkDialog(
     proposal: LinkProposal,
+    source: LinkSource,
     tags: Map<String, String>,
     onAdd: (LinkChoice) -> Unit,
     onUseLinkInCode: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val pasted = source == LinkSource.CLIPBOARD
     val uriHandler = LocalUriHandler.current
     var selected by remember(proposal) { mutableIntStateOf(proposal.suggested) }
     val choice = proposal.choices[selected]
@@ -181,7 +232,12 @@ private fun LinkDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(painterResource(R.drawable.ic_qr_code_scanner), contentDescription = null) },
+        icon = {
+            Icon(
+                painterResource(if (pasted) R.drawable.ic_content_paste else R.drawable.ic_qr_code_scanner),
+                contentDescription = null,
+            )
+        },
         title = { Text("Add this link?") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -192,11 +248,14 @@ private fun LinkDialog(
 
                 proposal.shortLink?.let { short ->
                     Text(
-                        "The QR code holds ${Links.display(short)}, which only forwards to this address.",
+                        (if (pasted) "You pasted" else "The QR code holds") +
+                            " ${Links.display(short)}, which only forwards to this address.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    TextButton(onClick = onUseLinkInCode) { Text("Use the link in the code instead") }
+                    TextButton(onClick = onUseLinkInCode) {
+                        Text(if (pasted) "Use the pasted link instead" else "Use the link in the code instead")
+                    }
                 }
 
                 if (proposal.choices.size > 1) {

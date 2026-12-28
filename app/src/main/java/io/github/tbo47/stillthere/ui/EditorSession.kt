@@ -64,19 +64,25 @@ enum class ObsoleteReason {
     SAME_BUSINESS,
 }
 
-/** Where the scan of a QR code stands. */
+/** Where a link that is being added comes from: the dialogs about it are worded after it. */
+enum class LinkSource { QR_CODE, CLIPBOARD }
+
+/** Where the adding of a link stands, from the scan of a QR code or from the clipboard. */
 sealed interface ScanState {
     /** The camera is showing. */
     data object Camera : ScanState
 
     /** A link was read; the app is finding out where it leads. */
-    data class Checking(val url: String) : ScanState
+    data class Checking(val url: String, val source: LinkSource = LinkSource.QR_CODE) : ScanState
 
     /** The user is asked how to store the link. */
-    data class Found(val proposal: LinkProposal) : ScanState
+    data class Found(val proposal: LinkProposal, val source: LinkSource = LinkSource.QR_CODE) : ScanState
 
     /** The code holds nothing to store. [text] is what it holds, or null when that is not shown. */
     data class NoLink(val text: String?) : ScanState
+
+    /** "Paste link" was tapped and the clipboard holds no web address. What it holds is not shown. */
+    data object NothingToPaste : ScanState
 }
 
 /**
@@ -434,7 +440,10 @@ class EditorSession(
         followName()
     }
 
-    /** The scan of a QR code that is going on, or null. Moved along by the view model. */
+    /**
+     * The adding of a link that is going on - a QR code being scanned, a pasted link - or null.
+     * Moved along by the view model.
+     */
     var scan: ScanState? by mutableStateOf(null)
 
     /** Website, menu and social-network tags of the object. */
@@ -449,16 +458,20 @@ class EditorSession(
         scan = null
     }
 
-    /** Stores the scanned link the way the user chose. */
+    /** Stores the scanned or pasted link the way the user chose. */
     fun addLink(choice: LinkChoice) {
         tags = Links.apply(tags, choice)
         scan = null
     }
 
-    /** Offers the link exactly as it is in the code, in place of the address it leads to. */
+    /**
+     * Offers the link exactly as it is in the code or was pasted, in place of the address it
+     * leads to.
+     */
     fun useLinkInCode() {
-        val short = (scan as? ScanState.Found)?.proposal?.shortLink ?: return
-        scan = ScanState.Found(Links.propose(listOf(short), tags))
+        val found = scan as? ScanState.Found ?: return
+        val short = found.proposal.shortLink ?: return
+        scan = ScanState.Found(Links.propose(listOf(short), tags), found.source)
     }
 
     val openingHours: List<OhRule> get() = OpeningHours.parse(tags[OpeningHours.KEY])

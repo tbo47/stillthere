@@ -7,14 +7,18 @@ Run by hand, to take over a newer version of the style; the result is committed.
 build does not run it.
 
 Takes OpenFreeMap's "Bright" style as it is served (--source, by default its address) and
-changes two things, described in IMPLEMENTATION.md ("Map"):
+changes one thing, described in IMPLEMENTATION.md ("Map"):
 
-  1. The layers that draw shops, restaurants and the like are taken out. The app writes the
-     names of its own POIs on the map; the style's would stand beside them a second time, and
-     for places the app does not list at all. The transit layer stays: stops and stations are
-     not POIs of the app, and their names are landmarks.
-  2. A layer for house numbers is put in their place. The tiles have always carried the
-     numbers; the style just did not draw them.
+  The layers that draw shops, restaurants and the like are taken out. The app writes the
+  names of its own POIs on the map; the style's would stand beside them a second time, and
+  for places the app does not list at all. The transit layer stays: stops and stations are
+  not POIs of the app, and their names are landmarks. The app also puts its house numbers
+  right below that layer (NUMBERS_BELOW in ui/MapPane.kt), so it has to be there.
+
+The style gets no layer for house numbers. The app writes them itself, from the data it
+downloads for the POIs: the tiles carry only one of each number per tile wherever the
+addresses do not name their street, which is most of Paris. Should OpenFreeMap's style ever
+draw the tiles' numbers, that layer is taken out as well.
 
 Nothing else is touched, and the file is written the way it is served: one line, no spaces.
 Only the Python standard library is used.
@@ -37,36 +41,6 @@ HOUSENUMBER_SOURCE_LAYER = "housenumber"
 # Layers on the POI data that stay: bus stops, stations, airports.
 KEEP = {"poi_transit"}
 
-HOUSENUMBER_ID = "housenumber"
-
-
-def housenumber_layer(source):
-    """
-    Small and brownish grey, so that the numbers are there to be read but stand back behind
-    the street names and the app's own lettering. From zoom 17, the zoom the app starts at.
-    The style's other labels come later in the list and so are placed first: where one of them
-    needs the room, the number is left out.
-    """
-    return {
-        "id": HOUSENUMBER_ID,
-        "type": "symbol",
-        "source": source,
-        "source-layer": HOUSENUMBER_SOURCE_LAYER,
-        "minzoom": 17,
-        "layout": {
-            "text-field": ["to-string", ["get", "housenumber"]],
-            "text-font": ["Noto Sans Regular"],
-            "text-padding": 3,
-            "text-size": ["interpolate", ["linear"], ["zoom"], 17, 11, 19, 13],
-        },
-        "paint": {
-            "text-color": "#85705f",
-            "text-halo-blur": 0.5,
-            "text-halo-color": "#ffffff",
-            "text-halo-width": 1,
-        },
-    }
-
 
 def read(source):
     if source.startswith("http://") or source.startswith("https://"):
@@ -80,21 +54,17 @@ def read(source):
 def convert(style):
     """Changes the style in place. Returns the ids of the layers taken out."""
     layers = style["layers"]
-    if any(l.get("source-layer") == HOUSENUMBER_SOURCE_LAYER for l in layers):
-        sys.exit(
-            "The style already draws house numbers. Either it is the app's own asset, which "
-            "this script has made before (give it the style as OpenFreeMap serves it), or "
-            "OpenFreeMap has added the numbers itself: then look at their layer and decide "
-            "whether this script's is still wanted."
-        )
     missing = KEEP - {l["id"] for l in layers}
     if missing:
         sys.exit(f"The style has no layer {sorted(missing)}: its POI layers have changed, look at them.")
     gone = [l for l in layers if l.get("source-layer") == POI_SOURCE_LAYER and l["id"] not in KEEP]
     if not gone:
-        sys.exit("The style has no POI layers to take out: its layers have changed, look at them.")
-    at = layers.index(gone[0])
-    layers[at:at + 1] = [housenumber_layer(gone[0]["source"])]
+        sys.exit(
+            "The style has no POI layers to take out. Either it is the app's own asset, which "
+            "this script has made before (give it the style as OpenFreeMap serves it), or its "
+            "layers have changed: then look at them."
+        )
+    gone += [l for l in layers if l.get("source-layer") == HOUSENUMBER_SOURCE_LAYER]
     style["layers"] = [l for l in layers if l not in gone]
     return [l["id"] for l in gone]
 
@@ -109,7 +79,7 @@ def main():
     gone = convert(style)
     with open(args.out, "w", encoding="utf-8") as f:
         f.write(json.dumps(style, separators=(",", ":"), ensure_ascii=False) + "\n")
-    print(f"Taken out: {', '.join(gone)}. Put in: {HOUSENUMBER_ID}. Kept: {', '.join(sorted(KEEP))}.")
+    print(f"Taken out: {', '.join(gone)}. Kept: {', '.join(sorted(KEEP))}.")
     print(f"Wrote {os.path.relpath(args.out, os.getcwd())} ({len(style['layers'])} layers). Now look at the map.")
 
 

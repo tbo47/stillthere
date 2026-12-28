@@ -40,13 +40,13 @@ sealed interface QrContent {
 /** One way of storing a link: as which kind, and with which tag value. */
 data class LinkChoice(val kind: LinkKind, val value: String)
 
-/** What the app offers to do with a scanned link. */
+/** What the app offers to do with a scanned or pasted link. */
 data class LinkProposal(
     /** The link the choices are about, as an address a browser can open. */
     val url: String,
     /**
-     * What the QR code itself holds, when that only forwards to [url] on another site (a link
-     * shortener, a QR service). Null when the code holds [url] itself.
+     * What the QR code or the clipboard itself holds, when that only forwards to [url] on
+     * another site (a link shortener, a QR service). Null when it holds [url] itself.
      */
     val shortLink: String?,
     /** One choice for a social-network profile; otherwise website and, where it fits, menu. */
@@ -60,7 +60,7 @@ data class StoredLink(val kind: LinkKind, val key: String, val value: String)
 
 /**
  * Links on a POI - website, menu, social networks - and what to make of the content of a QR
- * code.
+ * code or of the clipboard.
  */
 object Links {
     /** The `amenity` values for which a link can be stored as the menu. */
@@ -73,6 +73,8 @@ object Links {
     private val URL_LABEL = Regex("^(?:URL|URLTO):", RegexOption.IGNORE_CASE)
     private val SCHEME_AND_WWW = Regex("^https?://(?:www\\.)?", RegexOption.IGNORE_CASE)
     private val HAS_SCHEME = Regex("^https?://", RegexOption.IGNORE_CASE)
+    private val ADDRESS_IN_TEXT = Regex("https?://\\S+", RegexOption.IGNORE_CASE)
+    private const val SENTENCE_END = ".,;:!?\"'”’»>"
 
     private val INSTAGRAM_NAME = Regex("^[A-Za-z0-9._]{1,30}$")
     private val TWITTER_NAME = Regex("^[A-Za-z0-9_]{1,15}$")
@@ -111,7 +113,34 @@ object Links {
     }
 
     /**
-     * What to offer for a scanned link.
+     * The web address in a text taken from the clipboard, tidied like a scanned one, or null
+     * when there is none. The text is the address alone, in any form [read] takes, or words
+     * with an address among them, as "Share" writes it in many apps ("Le Troquet on Example:
+     * https://example.com/troquet."): then the first address that starts with `http://` or
+     * `https://` counts, without the punctuation that ends the sentence.
+     */
+    fun pasted(text: String): String? {
+        (read(text) as? QrContent.Link)?.let { return it.url }
+        return ADDRESS_IN_TEXT.findAll(text)
+            .firstNotNullOfOrNull { WebUrl.parse(withoutClosing(it.value)) }
+            ?.let { clean(it).toString() }
+    }
+
+    /** [word] without the full stop, the quotation mark or the bracket of the sentence around it. */
+    private fun withoutClosing(word: String): String {
+        var end = word.length
+        while (end > 0) {
+            val last = word[end - 1]
+            // A bracket that was opened inside the address belongs to it: /wiki/Bistro_(restaurant)
+            val closes = last in SENTENCE_END || (last == ')' && '(' !in word) || (last == ']' && '[' !in word)
+            if (!closes) break
+            end--
+        }
+        return word.substring(0, end)
+    }
+
+    /**
+     * What to offer for a scanned or pasted link.
      *
      * @param chain the scanned link, followed by every address it was redirected to, in order;
      *              just the scanned link when redirects were not followed

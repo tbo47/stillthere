@@ -16,6 +16,7 @@ import io.github.tbo47.stillthere.AppContainer
 import io.github.tbo47.stillthere.core.ai.ExtractedPoi
 import io.github.tbo47.stillthere.core.ai.PoiTagApplier
 import io.github.tbo47.stillthere.core.ai.SignName
+import io.github.tbo47.stillthere.core.links.LinkChoice
 import io.github.tbo47.stillthere.core.links.Links
 import io.github.tbo47.stillthere.core.links.QrContent
 import io.github.tbo47.stillthere.core.nsi.NsiIndex
@@ -25,6 +26,7 @@ import io.github.tbo47.stillthere.core.osm.CheckDate
 import io.github.tbo47.stillthere.core.osm.EditNote
 import io.github.tbo47.stillthere.core.osm.FreshFor
 import io.github.tbo47.stillthere.core.osm.Geo
+import io.github.tbo47.stillthere.core.osm.HouseNumber
 import io.github.tbo47.stillthere.core.osm.LatLon
 import io.github.tbo47.stillthere.core.osm.OsmElement
 import io.github.tbo47.stillthere.core.osm.Poi
@@ -127,6 +129,11 @@ data class MainUiState(
      * one, and the status line says to zoom in.
      */
     val more: Boolean = false,
+    /**
+     * The house numbers the map writes: those of the same part of it as [pois]. Empty while the
+     * map is too far out to write any.
+     */
+    val houseNumbers: List<HouseNumber> = emptyList(),
     /**
      * The POI the user tapped on the map: it stands under the pin, and the sheet at the foot of
      * the map is about it. It stays the one until the user puts it away, wherever the map goes.
@@ -245,8 +252,22 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     }
 
     /**
-     * The "my location" button: follow the device again. While a position is being chosen the
-     * map only goes there once, so that it does not slide away under the pin afterwards.
+     * A tap on the "my location" button: the map goes to the device and follows it again, see
+     * [enableTracking]. The selected POI is let go of and the sheet goes away with it: the user
+     * is after where they are now, not after that POI. An editor that is open makes way first,
+     * and asks before it loses changes ([clearSelection]); the map goes to the device all the same.
+     *
+     * Not while a position is being chosen: nothing is selected then, or the editor of the POI
+     * being moved is waiting for the pin.
+     */
+    fun onMyLocation() {
+        if (placement == null) clearSelection()
+        enableTracking()
+    }
+
+    /**
+     * Follow the device again. While a position is being chosen the map only goes there once,
+     * so that it does not slide away under the pin afterwards.
      */
     fun enableTracking() {
         val gps = _state.value.gps
@@ -274,7 +295,8 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
      * the map goes to where the device is and follows it again, as after a tap on "my location":
      * whoever takes the phone out again wants to see where they are now, not the place the map
      * was dragged to before. The position is the last one known until a new one comes, which
-     * the map then follows. The zoom, the selected POI and an open editor stay as they are.
+     * the map then follows. Unlike that tap ([onMyLocation]) it leaves the selected POI and an
+     * open editor as they are, and the zoom too.
      *
      * Not while a position is being chosen: the pin stays where it was put.
      */
@@ -350,6 +372,12 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
      */
     private var listed: BBox? = null
 
+    /** The same for [MainUiState.houseNumbers]; null also while the map is too far out for them. */
+    private var numbered: BBox? = null
+
+    /** Whether the map is close enough for house numbers to be read for it. */
+    private fun wantsHouseNumbers(): Boolean = (camera?.zoom ?: savedZoom) >= HOUSE_NUMBERS_READ_ZOOM
+
     private var listJob: Job? = null
 
     /**
@@ -360,7 +388,8 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     private fun see(area: BBox) {
         if (area == shown) return
         shown = area
-        if (listed?.contains(area) == true || listJob?.isActive == true) return
+        val numbersThere = !wantsHouseNumbers() || numbered?.contains(area) == true
+        if ((listed?.contains(area) == true && numbersThere) || listJob?.isActive == true) return
         listJob = viewModelScope.launch {
             delay(LIST_DELAY_MS)
             refresh()
@@ -491,6 +520,9 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
             val area = view.grown(LIST_MARGIN)
             val found = repository.inView(area, view, MAX_MARKERS)
             listed = area.takeIf { found.all }
+            // From afar the map writes no house numbers, and a town has tens of thousands.
+            val numbers = if (wantsHouseNumbers()) repository.houseNumbers(area, view, MAX_HOUSE_NUMBERS) else null
+            numbered = area.takeIf { numbers?.all == true }
             // The selected POI as it is now, also when the map has left it behind. One that is
             // gone (removed, or no POI any more after a download) is not selected any longer.
             val selectedKey = s.selected?.key
@@ -513,6 +545,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
                 claimed = fetch && it.busy == null
                 it.copy(
                     pois = found.pois, more = found.more, areaStatus = status, today = LocalDate.now(),
+                    houseNumbers = numbers?.numbers.orEmpty(),
                     pendingEdits = pending, conflicts = conflicts, oldestEditAt = oldest,
                     // Unless the user chose another one while this was read.
                     selected = if (it.selected?.key == selectedKey) selected else it.selected,
@@ -588,7 +621,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
 
     /**
      * No POI is selected any more: a tap on the map beside all of them, the system's back, the
-     * preview pushed off the screen. An editor that is open makes way first.
+     * preview pushed off the screen, the "my location" button. An editor that is open makes way first.
      */
     fun clearSelection() {
         if (!closeEditorOrAsk()) return
@@ -859,7 +892,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
         }
     }
 
-    // ---- QR codes --------------------------------------------------------------------------
+    // ---- Links: QR codes and the clipboard --------------------------------------------------
 
     private var linkCheck: Job? = null
 
@@ -868,29 +901,98 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
      * a forwarder; then the editor asks how to store it.
      */
     fun qrScanned(text: String) {
-        val session = editor ?: return
+        val session = previewScan ?: editor ?: return
         linkCheck?.cancel()
         when (val content = Links.read(text)) {
             QrContent.Wifi -> session.scan = ScanState.NoLink(null)
             is QrContent.Other -> session.scan = ScanState.NoLink(content.text)
-            is QrContent.Link -> {
-                val checking = ScanState.Checking(content.url)
-                session.scan = checking
-                linkCheck = viewModelScope.launch {
-                    val chain = withContext(Dispatchers.IO) { app.links.follow(content.url) }
-                    // Unless the user skipped the check or closed it in the meantime.
-                    if (session.scan === checking) session.scan = ScanState.Found(Links.propose(chain, session.tags))
-                }
-            }
+            is QrContent.Link -> followLink(session, content.url, LinkSource.QR_CODE)
         }
     }
 
-    /** Does not wait for the check: the link is offered as it is in the code. */
-    fun skipLinkCheck() {
+    /**
+     * "Paste link" in the editor was tapped; [text] is what the clipboard holds. A link in it
+     * goes the way of a scanned one, as a copied link is often a forwarder too.
+     */
+    fun linkPasted(text: String) {
         val session = editor ?: return
+        linkCheck?.cancel()
+        val url = Links.pasted(text)
+        if (url == null) session.scan = ScanState.NothingToPaste else followLink(session, url, LinkSource.CLIPBOARD)
+    }
+
+    private fun followLink(session: EditorSession, url: String, source: LinkSource) {
+        val checking = ScanState.Checking(url, source)
+        session.scan = checking
+        linkCheck = viewModelScope.launch {
+            val chain = withContext(Dispatchers.IO) { app.links.follow(url) }
+            // Unless the user skipped the check or closed it in the meantime.
+            if (session.scan === checking) session.scan = ScanState.Found(Links.propose(chain, session.tags), source)
+        }
+    }
+
+    /** Does not wait for the check: the link is offered as it was scanned or pasted. */
+    fun skipLinkCheck() {
+        val session = previewScan ?: editor ?: return
         val checking = session.scan as? ScanState.Checking ?: return
         linkCheck?.cancel()
-        session.scan = ScanState.Found(Links.propose(listOf(checking.url), session.tags))
+        session.scan = ScanState.Found(Links.propose(listOf(checking.url), session.tags), checking.source)
+    }
+
+    /**
+     * The QR scan that the preview of a POI started, or null. It is an editor session nobody
+     * sees: it carries the scan as the session of an open editor does, so the camera, the check
+     * of the link and the dialogs are the same ones. It is dropped when the scan ends. What the
+     * user adds is stored at once ([addScannedLink]): there is no form with a "Save" under it.
+     */
+    var previewScan: EditorSession? by mutableStateOf(null)
+        private set
+
+    /**
+     * "QR" in the preview of a POI. Not while an upload runs, and for a POI with conflicts the
+     * question about them comes in its place, as it does before the editor opens.
+     */
+    fun startQrScan(poiKey: String) {
+        if (_state.value.uploading || editor != null || previewScan != null) return
+        viewModelScope.launch {
+            val poi = repository.poi(poiKey) ?: return@launch
+            if (poi.conflicts.isNotEmpty()) {
+                decision = Decision(poi, thenEdit = false)
+                return@launch
+            }
+            if (_state.value.uploading || editor != null) return@launch // started in the meantime
+            previewScan = EditorSession(poi).also { it.startScan() }
+        }
+    }
+
+    /** The scan from the preview was closed or cancelled: nothing is stored. */
+    fun endPreviewScan() {
+        linkCheck?.cancel()
+        previewScan = null
+    }
+
+    /**
+     * "Add" after a scan from the preview: the link is a pending edit right away, and the POI
+     * counts as checked today, as after "Save" in the editor.
+     */
+    fun addScannedLink(choice: LinkChoice) {
+        val poi = previewScan?.poi ?: return
+        previewScan = null
+        viewModelScope.launch {
+            // The dialog's button said "Replace" then.
+            val replaced = Links.keyFor(choice.kind, poi.tags) in poi.tags
+            val tags = CheckDate.saved(poi.tags, Links.apply(poi.tags, choice), LocalDate.now())
+            val note = repository.saveTags(poi, tags)
+            refresh()
+            // The preview does not show links: without a word nothing would seem to have happened.
+            val title = PoiLabel.title(tags)
+            when {
+                note != null -> say(note)
+                replaced -> say("${choice.kind.label} of $title replaced")
+                else -> say("${choice.kind.label} added to $title")
+            }
+            if (!poi.isNew) compareWithServer(poi.key)
+        }
     }
 
     // ---- AI sign & menu scanner ------------------------------------------------------------
@@ -1071,6 +1173,19 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
          * by zooming out over a town, where the markers would cover each other anyway.
          */
         const val MAX_MARKERS = 400
+
+        /**
+         * How many house numbers are given to the map at most: about what the centre of Paris
+         * has in what is read at [HOUSE_NUMBERS_READ_ZOOM] on a phone. Beyond that, the ones
+         * around the middle of the map.
+         */
+        const val MAX_HOUSE_NUMBERS = 3000
+
+        /**
+         * From this zoom on the house numbers are read: half a level before the map writes them
+         * (`HOUSE_NUMBER_MIN_ZOOM` in `MapPane.kt`), so that they are there when it does.
+         */
+        const val HOUSE_NUMBERS_READ_ZOOM = 16.0
 
         /**
          * The markers are read for this much more than the map shows, on each side, as a share of

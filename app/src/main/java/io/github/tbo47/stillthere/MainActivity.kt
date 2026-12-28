@@ -42,10 +42,14 @@ import io.github.tbo47.stillthere.ui.AiScanUiState
 import io.github.tbo47.stillthere.ui.AiSettingsDialog
 import io.github.tbo47.stillthere.ui.ConflictDialog
 import io.github.tbo47.stillthere.ui.EditorOverlays
+import io.github.tbo47.stillthere.ui.EditorSession
 import io.github.tbo47.stillthere.ui.GpsGateDialog
 import io.github.tbo47.stillthere.ui.MainScreen
 import io.github.tbo47.stillthere.ui.MainViewModel
 import io.github.tbo47.stillthere.ui.MenuDialog
+import io.github.tbo47.stillthere.ui.QrScannerScreen
+import io.github.tbo47.stillthere.ui.ScanDialogs
+import io.github.tbo47.stillthere.ui.ScanState
 import io.github.tbo47.stillthere.ui.SurveyHost
 import io.github.tbo47.stillthere.ui.TypeChooser
 import io.github.tbo47.stillthere.ui.UpdateHost
@@ -140,7 +144,8 @@ private fun App(viewModel: MainViewModel, webBase: String) {
     SurveyHost(
         active = gpsGate.need == null,
         mayAsk = !showUpload && !showMenu && viewModel.editor == null && viewModel.placement == null &&
-            viewModel.choosingTypeAt == null && viewModel.aiScan == null && viewModel.decision == null,
+            viewModel.choosingTypeAt == null && viewModel.aiScan == null && viewModel.previewScan == null &&
+            viewModel.decision == null,
     )
     // In the APK from GitHub only: says when there is a newer release to download there.
     UpdateHost(active = gpsGate.need == null)
@@ -176,6 +181,8 @@ private fun App(viewModel: MainViewModel, webBase: String) {
         viewModel.editor?.takeIf { viewModel.placement == null }?.let { session ->
             EditorOverlays(session, onScanned = viewModel::qrScanned)
         }
+        // The QR scan of a POI's preview: the editor's camera and dialogs, without the editor.
+        viewModel.previewScan?.let { PreviewScanHost(it, viewModel) }
 
         BackHandler(enabled = viewModel.placement != null, onBack = viewModel::cancelPlacement)
 
@@ -202,6 +209,27 @@ private fun App(viewModel: MainViewModel, webBase: String) {
     }
     // Over everything, and without closing any of it: with the GPS back on, the work goes on where it was.
     GpsGateDialog(gpsGate)
+}
+
+/**
+ * The QR scan started from the preview of a POI ([MainViewModel.previewScan]): the camera over
+ * the whole screen, then the dialogs the editor shows after a scan. Here "Add" stores the link
+ * at once, and whatever else ends the scan leaves the POI as it was.
+ */
+@Composable
+private fun PreviewScanHost(session: EditorSession, viewModel: MainViewModel) {
+    if (session.scan == ScanState.Camera) {
+        QrScannerScreen(onResult = viewModel::qrScanned, onClose = viewModel::endPreviewScan)
+    }
+    ScanDialogs(
+        scan = session.scan,
+        tags = session.tags,
+        onAdd = viewModel::addScannedLink,
+        onUseLinkInCode = session::useLinkInCode,
+        onSkipCheck = viewModel::skipLinkCheck,
+        onScanAgain = session::startScan,
+        onDismiss = viewModel::endPreviewScan,
+    )
 }
 
 @Composable

@@ -25,6 +25,7 @@ import io.github.tbo47.stillthere.core.icons.PoiIcons
 import io.github.tbo47.stillthere.core.osm.BBox
 import io.github.tbo47.stillthere.core.osm.CheckDate
 import io.github.tbo47.stillthere.core.osm.FreshFor
+import io.github.tbo47.stillthere.core.osm.HouseNumber
 import io.github.tbo47.stillthere.core.osm.LatLon
 import io.github.tbo47.stillthere.core.osm.Poi
 import io.github.tbo47.stillthere.core.osm.PoiKind
@@ -56,11 +57,11 @@ import kotlin.math.roundToInt
 
 /**
  * The street map: OpenFreeMap's "Bright" style, vector tiles made from OpenStreetMap data. The
- * asset is https://tiles.openfreemap.org/styles/bright with two changes, made by
- * `tools/build_map_style.py`: it shows house numbers, and it does not show shops, restaurants
- * and the like, whose names the app writes itself ([MapHolder.nameLayer]). Tiles, fonts and
- * icons come from the addresses in it. Vector tiles end at zoom 14 and are drawn sharp at any
- * zoom above.
+ * asset is https://tiles.openfreemap.org/styles/bright with one change, made by
+ * `tools/build_map_style.py`: it does not show shops, restaurants and the like, whose names the
+ * app writes itself ([MapHolder.nameLayer]). Tiles, fonts and icons come from the addresses in
+ * it. Vector tiles end at zoom 14 and are drawn sharp at any zoom above. The house numbers are
+ * not the tiles' either, which lack most of them: see [MapHolder.numberLayer].
  *
  * A copy and not the address: the app's own markers are layers of this style, so with a style
  * that has to be fetched they would be missing for as long as it cannot be (a first start
@@ -139,9 +140,9 @@ class MapCallbacks(
 )
 
 /**
- * The map: base layer, the device position as a blue dot, and one marker per POI – the icon of
- * its kind, in a ring that says whether it has been checked – with the POI's name beside it.
- * The selected POI stands under a red pin.
+ * The map: base layer, the house numbers, the device position as a blue dot, and one marker
+ * per POI – the icon of its kind, in a ring that says whether it has been checked – with the
+ * POI's name beside it. The selected POI stands under a red pin.
  *
  * @param follow   while non-null, the camera keeps this position centred
  * @param focus    an order to go somewhere once; a new value is a new order
@@ -159,6 +160,7 @@ fun MapPane(
     focus: MapFocus?,
     gps: LatLon?,
     pois: List<Poi>,
+    houseNumbers: List<HouseNumber>,
     selected: Poi?,
     covered: Int,
     today: LocalDate,
@@ -210,6 +212,7 @@ fun MapPane(
     LaunchedEffect(placing) { holder.placing = placing }
     LaunchedEffect(gps) { holder.showGps(gps) }
     LaunchedEffect(pois, selected, today, freshFor) { holder.showPois(pois, selected, today, freshFor) }
+    LaunchedEffect(houseNumbers) { holder.showHouseNumbers(houseNumbers) }
     // A new selection, or more of the map covered for the same one.
     LaunchedEffect(selected?.key, covered) { if (selected != null && covered > 0) holder.reveal(selected.position, covered) }
     LaunchedEffect(satellite) { holder.showSatellite(satellite) }
@@ -249,6 +252,7 @@ private class MapHolder(
     private var shownPinName: List<NameLabel>? = null
     private var shownNames: List<NameLabel>? = null
     private var shownGps: List<LatLon>? = null
+    private var shownNumbers: List<HouseNumber>? = null
     /** The layers of the street map that it shows, all but its background. */
     private var streetLayers: List<String> = emptyList()
     /** What the loaded style currently shows; null until it has been told. */
@@ -258,6 +262,7 @@ private class MapHolder(
     private var pendingFocus: MapFocus? = null
     private var gps: LatLon? = null
     private var pois: List<Poi> = emptyList()
+    private var numbers: List<HouseNumber> = emptyList()
     private var selected: Poi? = null
     private var today: LocalDate = LocalDate.now()
     private var freshFor = FreshFor.DEFAULT
@@ -346,6 +351,11 @@ private class MapHolder(
                 streetLayers = loaded.layers
                     .filter { it !is BackgroundLayer && it.visibility.value != Property.NONE }
                     .map { it.id }
+                // The house numbers of the street map: among its own lettering, so that its
+                // street names and the names of its bus stops are placed first.
+                loaded.addSource(GeoJsonSource(SOURCE_NUMBERS))
+                if (loaded.getLayer(NUMBERS_BELOW) != null) loaded.addLayerBelow(numberLayer(LAYER_NUMBERS), NUMBERS_BELOW)
+                else loaded.addLayer(numberLayer(LAYER_NUMBERS))
                 // Above the whole street map, labels included, and below what the app draws.
                 loaded.addSource(
                     RasterSource(
@@ -359,13 +369,17 @@ private class MapHolder(
                         .withProperties(PropertyFactory.visibility(Property.NONE))
                 )
                 shownSatellite = null
+                // The house numbers once more, for aerial imagery, which covers the others.
+                loaded.addLayer(
+                    numberLayer(LAYER_NUMBERS_IMAGERY).withProperties(PropertyFactory.visibility(Property.NONE))
+                )
                 loaded.addSource(GeoJsonSource(SOURCE_GPS))
                 loaded.addSource(GeoJsonSource(SOURCE_POIS))
                 loaded.addSource(GeoJsonSource(SOURCE_NAMES))
                 loaded.addSource(GeoJsonSource(SOURCE_PIN))
                 loaded.addSource(GeoJsonSource(SOURCE_PIN_NAME))
                 // From the bottom: names, position, the name of the selected POI, markers, pin.
-                // A name gives way to everything above it.
+                // A name gives way to everything above it, and a house number to a name.
                 loaded.addLayer(nameLayer(LAYER_NAMES, SOURCE_NAMES).apply { minZoom = NAME_MIN_ZOOM })
                 loaded.addLayer(
                     CircleLayer(LAYER_GPS, SOURCE_GPS).withProperties(
@@ -420,6 +434,7 @@ private class MapHolder(
                 shownPinName = null
                 shownNames = null
                 shownGps = null
+                shownNumbers = null
                 style = loaded
                 apply()
             }
@@ -466,6 +481,52 @@ private class MapHolder(
         PropertyFactory.textHaloColor("#ffffff"),
         PropertyFactory.textHaloWidth(NAME_HALO),
     )
+
+    /**
+     * A layer of house numbers, each where the address is: on the node that carries it, or in
+     * the middle of the building. They are what tells one door of a street from the next, so
+     * they are written to be found at a glance: bold and dark, on white.
+     *
+     * In a street of shops a marker stands on nearly every number. A number whose place is
+     * taken therefore steps aside – below, above, right, left, then the four corners – by no
+     * more than [NUMBER_OFFSET_EM] and half its own size, and is left out only when there is no
+     * room there either.
+     *
+     * The numbers are the app's own, from the same download as the POIs ([HouseNumber]). The
+     * tiles of the street map have a layer of them too, which is not drawn: it holds one of each
+     * number per tile wherever the addresses do not name their street.
+     *
+     * There are two such layers on the one source, one of them visible at a time. The first
+     * lies among the street map's lettering, below its street names, which are therefore placed
+     * first. The second lies above aerial imagery. Both lie below the names of the POIs and the
+     * markers: a number is left out where one of those is.
+     */
+    private fun numberLayer(id: String) = SymbolLayer(id, SOURCE_NUMBERS).withProperties(
+        PropertyFactory.textField(Expression.get(PROP_NAME)),
+        PropertyFactory.textFont(arrayOf(NAME_FONT)),
+        PropertyFactory.textSize(
+            Expression.interpolate(
+                Expression.linear(), Expression.zoom(),
+                Expression.stop(HOUSE_NUMBER_MIN_ZOOM, NUMBER_SIZE),
+                Expression.stop(NUMBER_FULL_ZOOM, NUMBER_SIZE_FULL),
+            )
+        ),
+        PropertyFactory.textPadding(NUMBER_PADDING),
+        PropertyFactory.textVariableAnchor(
+            // The side of the number that touches its place: "top" puts it below.
+            arrayOf(
+                Property.TEXT_ANCHOR_CENTER,
+                Property.TEXT_ANCHOR_TOP, Property.TEXT_ANCHOR_BOTTOM,
+                Property.TEXT_ANCHOR_LEFT, Property.TEXT_ANCHOR_RIGHT,
+                Property.TEXT_ANCHOR_TOP_LEFT, Property.TEXT_ANCHOR_TOP_RIGHT,
+                Property.TEXT_ANCHOR_BOTTOM_LEFT, Property.TEXT_ANCHOR_BOTTOM_RIGHT,
+            )
+        ),
+        PropertyFactory.textRadialOffset(NUMBER_OFFSET_EM),
+        PropertyFactory.textColor(NUMBER_COLOR),
+        PropertyFactory.textHaloColor("#ffffff"),
+        PropertyFactory.textHaloWidth(NUMBER_HALO),
+    ).apply { minZoom = HOUSE_NUMBER_MIN_ZOOM }
 
     /** The area the map shows. */
     private fun MapLibreMap.shown(): BBox = projection.visibleRegion.latLngBounds.let {
@@ -539,6 +600,7 @@ private class MapHolder(
         freshFor = fresh
         apply()
     }
+    fun showHouseNumbers(list: List<HouseNumber>) { numbers = list; apply() }
     fun showSatellite(on: Boolean) { satellite = on; apply() }
 
     private fun apply() {
@@ -554,6 +616,21 @@ private class MapHolder(
             // background stays, as the colour of the imagery that has not arrived yet.
             val street = PropertyFactory.visibility(if (satellite) Property.NONE else Property.VISIBLE)
             streetLayers.forEach { s.getLayer(it)?.setProperties(street) }
+            s.getLayer(LAYER_NUMBERS)?.setProperties(street)
+            s.getLayer(LAYER_NUMBERS_IMAGERY)?.setProperties(
+                PropertyFactory.visibility(if (satellite) Property.VISIBLE else Property.NONE)
+            )
+        }
+
+        if (numbers != shownNumbers) {
+            shownNumbers = numbers
+            s.getSourceAs<GeoJsonSource>(SOURCE_NUMBERS)?.setGeoJson(
+                FeatureCollection.fromFeatures(numbers.map { number ->
+                    Feature.fromGeometry(Point.fromLngLat(number.lon, number.lat)).apply {
+                        addStringProperty(PROP_NAME, number.text)
+                    }
+                })
+            )
         }
 
         val dot = listOfNotNull(gps)
@@ -814,6 +891,14 @@ private class MapHolder(
         const val SOURCE_NAMES = "stillthere-names"
         const val SOURCE_PIN = "stillthere-pin"
         const val SOURCE_PIN_NAME = "stillthere-pin-name"
+        const val SOURCE_NUMBERS = "stillthere-housenumbers"
+        const val LAYER_NUMBERS = "stillthere-housenumbers"
+        const val LAYER_NUMBERS_IMAGERY = "stillthere-housenumbers-imagery"
+        /**
+         * The layer of the street map's style the house numbers are put below: the names of bus
+         * stops and stations, the first of its lettering that goes before a house number.
+         */
+        const val NUMBERS_BELOW = "poi_transit"
         const val LAYER_GPS = "stillthere-gps"
         const val LAYER_POIS = "stillthere-pois"
         const val LAYER_NAMES = "stillthere-names"
@@ -865,6 +950,26 @@ private class MapHolder(
          */
         const val NAME_OFFSET_EM = 1.6f
         const val NAME_COLOR = 0xFF1B1B1B.toInt()
+        /**
+         * Closer than this the house numbers are written. Half a level before the zoom the app
+         * starts at (17): a map pinched out a little still has them.
+         */
+        const val HOUSE_NUMBER_MIN_ZOOM = 16.5f
+        /** The size of a house number at [HOUSE_NUMBER_MIN_ZOOM], growing to the second at [NUMBER_FULL_ZOOM]. */
+        const val NUMBER_SIZE = 11f
+        const val NUMBER_SIZE_FULL = 15f
+        const val NUMBER_FULL_ZOOM = 19f
+        const val NUMBER_HALO = 1.5f
+        /**
+         * How far a house number steps aside when something stands on its place, in letter
+         * heights, on top of half its own size: at most 13 dp, which is 5 m at zoom 17 and a
+         * metre at zoom 19 – still the same door.
+         */
+        const val NUMBER_OFFSET_EM = 0.5f
+        /** The room a house number claims around itself. */
+        const val NUMBER_PADDING = 2f
+        /** A dark brown: apart from the names of the POIs, which are black, and strong on the pale buildings. */
+        const val NUMBER_COLOR = 0xFF5D4037.toInt()
         /** A closed POI's, grey like its marker. */
         const val NAME_COLOR_CLOSED = 0xFF757575.toInt()
         const val TAP_SLOP_DP = 14f

@@ -6,6 +6,7 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import io.github.tbo47.stillthere.core.osm.BBox
+import io.github.tbo47.stillthere.core.osm.HouseNumber
 import io.github.tbo47.stillthere.core.osm.LatLon
 import io.github.tbo47.stillthere.core.osm.OsmElement
 import io.github.tbo47.stillthere.core.osm.OsmMember
@@ -27,11 +28,11 @@ import kotlinx.serialization.json.long
 data class DownloadedArea(val bbox: BBox, val downloaded: Long)
 
 /**
- * Local SQLite database: the downloaded POIs, the areas they were downloaded for, and the
- * user's pending edits. All calls block; use them from a background thread.
+ * Local SQLite database: the downloaded POIs and house numbers, the areas they were downloaded
+ * for, and the user's pending edits. All calls block; use them from a background thread.
  *
- * Schema (version 4; version 1 lacked `poi.member` and `edit.deleted`, version 2 `edit.lat` and
- * `edit.lon`, version 3 `edit.base`):
+ * Schema (version 5; version 1 lacked `poi.member` and `edit.deleted`, version 2 `edit.lat` and
+ * `edit.lon`, version 3 `edit.base`, version 4 the table `housenumber`):
  * ```
  * poi (key TEXT PRIMARY KEY,   -- n123 / w123 / r123; n-1, n-2... for a node the user added
  *      version INTEGER,        -- 0 for a node the user added
@@ -50,12 +51,15 @@ data class DownloadedArea(val bbox: BBox, val downloaded: Long)
  *      deleted INTEGER,        -- 1 when the user asked for the object to be removed
  *      lat REAL, lon REAL,     -- where the user moved the object to; NULL when it was not moved
  *      base TEXT)              -- JSON object: the server's tags the changes were made on
+ * housenumber(key TEXT PRIMARY KEY, -- the object that carries the number: n123 / w123 / r123
+ *      lat REAL, lon REAL,
+ *      number TEXT)            -- as it is written on the map
  * ```
  *
  * A node the user added is a `poi` row without tags plus an `edit` row with all its tags; it
  * always has that edit row, which is what keeps it through downloads.
  */
-class PoiStore(context: Context) : SQLiteOpenHelper(context, "stillthere.db", null, 4), UploadStore {
+class PoiStore(context: Context) : SQLiteOpenHelper(context, "stillthere.db", null, 5), UploadStore {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -88,6 +92,18 @@ class PoiStore(context: Context) : SQLiteOpenHelper(context, "stillthere.db", nu
                 lon REAL,
                 base TEXT)"""
         )
+        createHouseNumbers(db)
+    }
+
+    private fun createHouseNumbers(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE housenumber (
+                key TEXT PRIMARY KEY NOT NULL,
+                lat REAL NOT NULL,
+                lon REAL NOT NULL,
+                number TEXT NOT NULL)"""
+        )
+        db.execSQL("CREATE INDEX housenumber_lat ON housenumber (lat)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -106,28 +122,48 @@ class PoiStore(context: Context) : SQLiteOpenHelper(context, "stillthere.db", nu
             db.execSQL("ALTER TABLE edit ADD COLUMN base TEXT")
             db.execSQL("UPDATE edit SET base = (SELECT tags FROM poi WHERE poi.key = edit.key)")
         }
+        if (oldVersion < 5) {
+            createHouseNumbers(db)
+            // What is stored came without house numbers. Every area counts as downloaded long
+            // ago from now on, so it is fetched again when the user gets there.
+            db.execSQL("UPDATE area SET downloaded = 0")
+        }
     }
 
     // ---- downloads -------------------------------------------------------------------------
 
     /**
-     * Replaces everything stored inside [bbox] with [elements], so objects deleted on the server
-     * disappear, and remembers the box as downloaded now.
+     * Replaces everything stored inside [bbox] with [elements] and [numbers], so objects deleted
+     * on the server disappear, and remembers the box as downloaded now.
      *
      * Objects with a pending edit are never removed here, even when the download no longer
      * contains them: the edit would be lost without a trace. If such an object really is gone,
      * the upload finds out and reports it.
      */
-    fun replaceArea(bbox: BBox, elements: List<OsmElement>, now: Long) {
+    fun replaceArea(bbox: BBox, elements: List<OsmElement>, numbers: List<HouseNumber>, now: Long) {
         val db = writableDatabase
         db.beginTransaction()
         try {
+            val inBox = arrayOf(bbox.south.toString(), bbox.north.toString(), bbox.west.toString(), bbox.east.toString())
             db.delete(
                 "poi",
                 "lat >= ? AND lat <= ? AND lon >= ? AND lon <= ? AND key NOT IN (SELECT key FROM edit)",
-                arrayOf(bbox.south.toString(), bbox.north.toString(), bbox.west.toString(), bbox.east.toString()),
+                inBox,
             )
             for (e in elements) db.insertWithOnConflict("poi", null, e.toValues(now), SQLiteDatabase.CONFLICT_REPLACE)
+            db.delete("housenumber", "lat >= ? AND lat <= ? AND lon >= ? AND lon <= ?", inBox)
+            // A building on the edge of the box has its middle outside it and comes with every
+            // download of the box: it replaces itself. There are thousands of numbers in a
+            // town, so one statement for all of them.
+            db.compileStatement("INSERT OR REPLACE INTO housenumber (key, lat, lon, number) VALUES (?, ?, ?, ?)").use { insert ->
+                for (n in numbers) {
+                    insert.bindString(1, n.key)
+                    insert.bindDouble(2, n.lat)
+                    insert.bindDouble(3, n.lon)
+                    insert.bindString(4, n.text)
+                    insert.executeInsert()
+                }
+            }
             // Boxes that the new one covers completely are superseded.
             db.delete(
                 "area", "west >= ? AND south >= ? AND east <= ? AND north <= ?",
@@ -205,6 +241,23 @@ class PoiStore(context: Context) : SQLiteOpenHelper(context, "stillthere.db", nu
     fun poi(key: String): Poi? =
         readableDatabase.rawQuery("$SELECT_POI WHERE p.key = ?", arrayOf(key)).use { it.readPois().firstOrNull() }
 
+    /** The house numbers inside the box, but no more than [limit]: those nearest to the position. */
+    fun houseNumbersIn(bbox: BBox, lat: Double, lon: Double, limit: Int): List<HouseNumber> {
+        // As in nearestIn: numbers written into the statement, and the same order.
+        val squeeze = Math.cos(Math.toRadians(lat)).let { it * it }
+        return readableDatabase.rawQuery(
+            "SELECT key, lat, lon, number FROM housenumber " +
+                "WHERE lat >= ${bbox.south} AND lat <= ${bbox.north} AND lon >= ${bbox.west} AND lon <= ${bbox.east} " +
+                "ORDER BY (lat - ($lat)) * (lat - ($lat)) + (lon - ($lon)) * (lon - ($lon)) * $squeeze " +
+                "LIMIT $limit",
+            null,
+        ).use { c ->
+            val list = ArrayList<HouseNumber>()
+            while (c.moveToNext()) list.add(HouseNumber(c.getString(0), c.getDouble(1), c.getDouble(2), c.getString(3)))
+            list
+        }
+    }
+
     /** Objects with a pending edit, oldest edit first. */
     fun editedPois(): List<Poi> =
         readableDatabase.rawQuery(
@@ -276,6 +329,7 @@ class PoiStore(context: Context) : SQLiteOpenHelper(context, "stillthere.db", nu
         db.beginTransaction()
         try {
             db.delete("poi", "key NOT IN (SELECT key FROM edit)", null)
+            db.delete("housenumber", null, null)
             db.delete("area", null, null)
             db.setTransactionSuccessful()
         } finally {

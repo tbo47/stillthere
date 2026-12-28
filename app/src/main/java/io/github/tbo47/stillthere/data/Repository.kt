@@ -9,6 +9,8 @@ import io.github.tbo47.stillthere.core.osm.CheckDate
 import io.github.tbo47.stillthere.core.osm.EditMerge
 import io.github.tbo47.stillthere.core.osm.EditNote
 import io.github.tbo47.stillthere.core.osm.Geo
+import io.github.tbo47.stillthere.core.osm.HouseNumber
+import io.github.tbo47.stillthere.core.osm.HouseNumbers
 import io.github.tbo47.stillthere.core.osm.LatLon
 import io.github.tbo47.stillthere.core.osm.OsmElement
 import io.github.tbo47.stillthere.core.osm.Poi
@@ -34,6 +36,12 @@ enum class AreaStatus { MISSING, STALE, FRESH }
  * @param more not even the part in view is complete: there are POIs in it that are not among these
  */
 data class PoisInView(val pois: List<Poi>, val all: Boolean, val more: Boolean)
+
+/**
+ * The house numbers of a part of the map, see [Repository.houseNumbers].
+ * @param all these are all the numbers of the area asked for
+ */
+data class HouseNumbersInView(val numbers: List<HouseNumber>, val all: Boolean)
 
 /** What a download brought. */
 class Downloaded(
@@ -100,6 +108,17 @@ class Repository(
             PoisInView(pois, all = all, more = !all && !Geo.reaches(view, reach))
         }
 
+    /**
+     * The house numbers of [area], at most [limit] of them: with more than that, the ones
+     * nearest to the middle of [view]. In the order of their keys, like the POIs.
+     */
+    suspend fun houseNumbers(area: BBox, view: BBox, limit: Int): HouseNumbersInView =
+        withContext(Dispatchers.IO) {
+            val middle = view.center
+            val found = store.houseNumbersIn(area, middle.lat, middle.lon, limit + 1)
+            HouseNumbersInView(found.take(limit).sortedBy { it.key }, all = found.size <= limit)
+        }
+
     /** The POI if it is one the map shows (see [isShown]), else null. */
     suspend fun shownPoi(key: String): Poi? = poi(key)?.takeIf(::isShown)
 
@@ -138,19 +157,22 @@ class Repository(
     // ---- download --------------------------------------------------------------------------
 
     /**
-     * Fetches the POIs of the box reaching [DOWNLOAD_RADIUS_M] from the position in every
-     * direction and replaces what was stored for it. Pending edits are put onto the versions
-     * that came ([EditMerge]).
+     * Fetches the POIs and the house numbers ([HouseNumbers]) of the box reaching
+     * [DOWNLOAD_RADIUS_M] from the position in every direction and replaces what was stored for
+     * it. Pending edits are put onto the versions that came ([EditMerge]).
      */
     suspend fun download(lat: Double, lon: Double): Downloaded {
         val bbox = Geo.boxAround(lat, lon, DOWNLOAD_RADIUS_M)
-        val elements = withContext(Dispatchers.IO) {
-            api.downloadMap(bbox, keep = PoiKind::isPoi).filter { !it.lat.isNaN() && !it.lon.isNaN() }
+        val found = withContext(Dispatchers.IO) {
+            api.downloadMap(bbox, keep = { PoiKind.isPoi(it) || HouseNumbers.has(it) })
+                .filter { !it.lat.isNaN() && !it.lon.isNaN() }
         }
+        val elements = found.filter { PoiKind.isPoi(it.tags) }
+        val numbers = HouseNumbers.of(found, PoiKind::isPoi)
         return editing {
             val fresh = elements.associateBy { it.key }
             val edits = store.editedPois().filter { !it.isNew }
-            store.replaceArea(bbox, elements, now())
+            store.replaceArea(bbox, elements, numbers, now())
             val notes = ArrayList<EditNote>()
             for (before in edits) {
                 val element = fresh[before.key] ?: continue
